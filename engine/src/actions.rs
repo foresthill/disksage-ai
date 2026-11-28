@@ -268,3 +268,13 @@ pub(crate) fn note(mut req: Request) {
     let loc = crate::notes::handle_post(&body);
     redirect(req, &loc);
 }
+
+/// Record / remove a standing "keep this kind" decision. Plain data keyed by the
+/// pattern id (a catalog key, not a path), authored only by the user here —
+/// storage only; nothing is deleted or sent.
+pub(crate) fn keep(mut req: Request) {
+    let mut body = String::new();
+    let _ = req.as_reader().read_to_string(&mut body);
+    let loc = crate::keep::handle_post(&body);
+    redirect(req, &loc);
+}

@@ -8,6 +8,7 @@
 pub mod actions;
 pub mod ai;
 pub mod ai_preview;
+pub mod ai_preview_page;
 pub mod ai_status;
 pub mod ai_ui;
 pub mod audit;
@@ -22,6 +23,7 @@ pub mod drivescan;
 pub mod drivescan_ui;
 pub mod findings;
 pub mod flow;
+pub mod keep;
 pub mod lang;
 pub mod mask;
 pub mod mcp;
