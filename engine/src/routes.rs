@@ -116,10 +116,13 @@ fn scan_page(state: &State, deleted: bool) -> (String, bool) {
     let s = state.lock().unwrap();
     match &s.findings {
         Some(found) => {
-            // A rescan is running (e.g. just after a delete): the list below is
-            // the previous result; show a note and auto-refresh until it lands.
+            // Left column of the workspace: the quick re-scan control (or, while a
+            // rescan runs, a note) followed by the single-column findings list.
+            let mut left = String::new();
             if s.scanning {
-                body.push_str(t(
+                // A rescan is running (e.g. just after a delete): the list below is
+                // the previous result; show a note and auto-refresh until it lands.
+                left.push_str(t(
                     "<div style='margin:8px 0;padding:10px 12px;background:#fff8c5;border:1px solid \
                      #eac54f;border-radius:8px;font-size:13px'>🔄 Re-scanning… the list updates automatically.</div>",
                     "<div style='margin:8px 0;padding:10px 12px;background:#fff8c5;border:1px solid \
@@ -129,18 +132,30 @@ fn scan_page(state: &State, deleted: bool) -> (String, bool) {
                 // Not scanning: offer a manual quick re-scan. This is the only
                 // control that records a Trend point (Full scan doesn't), so it's
                 // how you get the 2nd point to draw a line on /trend.
-                body.push_str(&crate::page::rescan_button());
+                left.push_str(&crate::page::rescan_button());
             }
             let ai_ref =
                 s.ai.as_ref()
                     .and_then(|r| r.as_ref().ok())
                     .map(|a| a.judgments.as_slice());
-            body.push_str(&crate::findings::findings_html(found, ai_ref));
-            body.push_str(&crate::ai_ui::ai_controls(s.ai.as_ref(), s.ai_running));
-            // Follow-up chat about the findings — once an AI backend is available.
+            left.push_str(&crate::findings::findings_html(found, ai_ref));
+
+            // Right column: the AI assistant — the judge opt-in (+ token usage /
+            // re-run), then the follow-up chat once an AI backend is available.
+            let mut ai_col = String::new();
+            ai_col.push_str(&crate::ai_ui::ai_controls(s.ai.as_ref(), s.ai_running));
             if ai::available() {
-                body.push_str(&crate::chat_ui::panel_html(&s.chat, s.chat_running));
+                ai_col.push_str(&crate::chat_ui::panel_html(&s.chat, s.chat_running));
             }
+
+            // Findings list | AI assistant, side by side (stacks on a narrow window).
+            body.push_str(crate::page::SCAN_GRID_STYLE);
+            body.push_str(&format!(
+                "<div class='ds-scan-grid'><div class='ds-col-main'>{left}</div>\
+                 <aside class='ds-col-ai'>{ai_col}</aside></div>"
+            ));
+
+            // Full scan + whole-drive scan stay full-width, below the workspace.
             body.push_str(&crate::deep::section_html(s.deep.as_ref(), s.deep_running));
             body.push_str(&crate::drivescan_ui::panel_html(
                 s.drive.as_ref(),
