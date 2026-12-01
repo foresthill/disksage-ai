@@ -13,6 +13,7 @@
 //! (`claudedocs/design/knowledge-layers.md`, §5/§8): Layer-0 transparency.
 
 use crate::lang::{is_ja, t};
+use crate::scan::Finding;
 use crate::trash::DELETABLE;
 use crate::util::esc;
 
@@ -51,8 +52,67 @@ fn list(items: &[String]) -> String {
     format!("<ul style='font-size:13px;color:#57606a;line-height:1.5;margin:6px 0;padding-left:20px'>{lis}</ul>")
 }
 
-/// The full Safety-rules page body (goes inside `page::shell`).
-pub fn safety_html() -> String {
+/// The per-finding provenance summary (design §5: "for the current findings, the
+/// provenance of each piece of advice"). One row per finding, tagging where its
+/// advice comes from — built-in vs community detection, a built-in deletion guide,
+/// and the user's own note or standing keep decision. Read-only; it computes
+/// nothing new, just surfaces which knowledge layers touch each finding.
+fn provenance_section(findings: Option<&[Finding]>) -> String {
+    let mut out = String::new();
+    out.push_str(t(
+        "<h3 style='font-size:15px;margin:22px 0 4px'>Where each finding's advice comes from</h3>",
+        "<h3 style='font-size:15px;margin:22px 0 4px'>各検出項目のアドバイスの出どころ</h3>",
+    ));
+    out.push_str(t(
+        "<p style='font-size:13px;color:#57606a;margin:0 0 8px;line-height:1.6'>\
+         Each tag below shows a <i>source</i> of the advice on a finding, so you can tell \
+         what's shipped and reviewed (<b>🏛 built-in</b> detection, <b>📘</b> a built-in \
+         deletion guide) from what's yours (<b>📝</b> your note, <b>✋</b> your \"always keep \
+         this kind\") or community-supplied (<b>🌐 community</b>). AI advice (🧠) is a separate \
+         source — opt-in, per scan, never shown here because nothing is sent until you ask.</p>",
+        "<p style='font-size:13px;color:#57606a;margin:0 0 8px;line-height:1.6'>\
+         下の各タグは、その検出項目のアドバイスの<i>出どころ</i>を示します。同梱・レビュー済み\
+         （<b>🏛 標準</b>の検出、<b>📘</b> 組み込みの削除ガイド）、あなた由来（<b>📝</b> メモ、\
+         <b>✋</b>「この種類は常に残す」）、コミュニティ由来（<b>🌐 コミュニティ</b>）を見分け\
+         られます。AI のアドバイス（🧠）は別の出どころで、スキャンごとの任意送信のため、\
+         （送信するまで何も渡さないので）ここには出しません。</p>",
+    ));
+
+    let findings = match findings {
+        Some(f) if !f.is_empty() => f,
+        _ => {
+            out.push_str(t(
+                "<p style='font-size:13px;color:#8c959f'>Run a scan to see the provenance of \
+                 your current findings. <a href='/'>Go to Scan →</a></p>",
+                "<p style='font-size:13px;color:#8c959f'>スキャンを実行すると、現在の検出項目の\
+                 出どころが表示されます。<a href='/'>スキャンへ →</a></p>",
+            ));
+            return out;
+        }
+    };
+
+    // Load the user's notes + standing keep decisions once (not once per finding).
+    let notes = crate::notes::all();
+    let keeps = crate::keep::all();
+    let items: Vec<String> = findings
+        .iter()
+        .map(|f| {
+            let has_note = crate::notes::for_path(&notes, &f.path).is_some();
+            let has_keep = keeps.contains_key(f.id);
+            format!(
+                "<b>{}</b>{}",
+                esc(&f.description),
+                crate::provenance::advice_chips(f.id, has_note, has_keep),
+            )
+        })
+        .collect();
+    out.push_str(&list(&items));
+    out
+}
+
+/// The full Safety-rules page body (goes inside `page::shell`). `findings` are the
+/// current scan's results (if any), used only for the per-finding provenance summary.
+pub fn safety_html(findings: Option<&[Finding]>) -> String {
     let mut out = String::new();
 
     out.push_str(t(
@@ -238,6 +298,9 @@ pub fn safety_html() -> String {
         .collect();
     out.push_str(&list(&reason_items));
 
+    // --- Per-finding provenance summary (design §5) ---------------------------
+    out.push_str(&provenance_section(findings));
+
     // --- Footer: it's all open source ----------------------------------------
     let footer = if is_ja() {
         "<p style='font-size:12px;color:#8c959f;margin-top:20px;line-height:1.6'>\
@@ -262,7 +325,7 @@ mod tests {
     /// added to the whitelist but silently missing from the transparency page.
     #[test]
     fn every_deletable_id_is_listed() {
-        let html = safety_html();
+        let html = safety_html(None);
         for id in DELETABLE {
             let label = deletable_label(id);
             assert!(
@@ -275,10 +338,37 @@ mod tests {
     /// The page must state the two load-bearing guarantees in plain words.
     #[test]
     fn states_core_guarantees() {
-        let html = safety_html();
+        let html = safety_html(None);
         // never auto-delete + no MCP delete tool, in whichever language is active.
         assert!(html.contains("MCP"));
         assert!(html.to_lowercase().contains("trash") || html.contains("ゴミ箱"));
+    }
+
+    /// With no findings, the provenance section invites a scan rather than being
+    /// empty or absent — the section header is always present.
+    #[test]
+    fn provenance_section_prompts_a_scan_when_empty() {
+        let html = safety_html(None);
+        assert!(html.contains("advice comes from") || html.contains("出どころ"));
+        assert!(html.contains("Go to Scan") || html.contains("スキャンへ"));
+    }
+
+    /// With findings, each one's description and its detection provenance pill show
+    /// up in the summary.
+    #[test]
+    fn provenance_section_tags_each_finding() {
+        let findings = vec![Finding {
+            id: "ollama_models",
+            path: "/tmp/x/.ollama/models".into(),
+            size: 12_000_000_000,
+            severity: "medium",
+            description: "Ollama models (12 GB)".into(),
+            action: "…".into(),
+        }];
+        let html = safety_html(Some(&findings));
+        assert!(html.contains("Ollama models (12 GB)"));
+        // The §8.1 detection pill is rendered for the finding.
+        assert!(html.contains("built-in") || html.contains("標準"));
     }
 
     /// An unknown id falls back to the raw id (honest-by-construction), not a panic
