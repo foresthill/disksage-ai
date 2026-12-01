@@ -315,6 +315,17 @@ pub fn run() {
             // update check can compare against the newest GitHub release. Only the
             // packaged app knows this; the dev CLI leaves it unset and skips the check.
             std::env::set_var("DISKSAGE_VERSION", env!("CARGO_PKG_VERSION"));
+            // Bridge: let the served "new version" banner run the in-app updater.
+            // The served page is a different origin and can't call Tauri's updater
+            // API, so it POSTs /check-update; the engine calls this trigger, which
+            // drives the very same `check_update` the tray's menu item runs
+            // (confirm → download → install → restart). Installed before serve so
+            // the banner shows "Update now" from the first request.
+            let update_handle = app.handle().clone();
+            disksage_engine::update::set_update_trigger(move || {
+                let h = update_handle.clone();
+                tauri::async_runtime::spawn(check_update(h, true));
+            });
             // Serve the UI in-process; the thread lives for the life of the app.
             // A bind failure (e.g. the port is already taken by another DiskSage)
             // is logged, not fatal — the window then talks to whatever's on 8765.
