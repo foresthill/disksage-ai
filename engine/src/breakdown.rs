@@ -51,6 +51,7 @@ impl Kind {
     }
 }
 
+#[derive(Clone)]
 pub struct Item {
     pub path: PathBuf, // absolute
     pub size: u64,
@@ -243,10 +244,9 @@ fn intro(kind: Kind) -> &'static str {
     }
 }
 
-/// The drill-down page body (sits inside the served shell).
-pub fn page(kind: Kind) -> String {
-    let items = items(kind);
-    let heading = match kind {
+/// The page heading for a kind.
+fn heading(kind: Kind) -> &'static str {
+    match kind {
         Kind::NodeModules => t(
             "<h2 style='font-size:18px;margin:2px 0 4px'>📦 node_modules — pick what to delete</h2>",
             "<h2 style='font-size:18px;margin:2px 0 4px'>📦 node_modules — 削除するものを選ぶ</h2>",
@@ -259,13 +259,37 @@ pub fn page(kind: Kind) -> String {
             "<h2 style='font-size:18px;margin:2px 0 4px'>🗂 ~/.cache — pick what to delete</h2>",
             "<h2 style='font-size:18px;margin:2px 0 4px'>🗂 ~/.cache — 削除するものを選ぶ</h2>",
         ),
-    };
+    }
+}
+
+/// Heading + intro + "back to Scan" link — shared by the loading and ready pages.
+fn header(kind: Kind) -> String {
     let back = t("← Back to Scan", "← スキャンに戻る");
-    let mut out = format!(
-        "{heading}<div style='color:#57606a;font-size:13px;margin-bottom:6px'>{}</div>\
-         <div style='margin-bottom:14px'><a href='/'>{back}</a></div>",
+    format!(
+        "{}<div style='color:#57606a;font-size:13px;margin-bottom:6px'>{}</div>\
+         <div style='margin-bottom:14px'><a href='/' class='dsbusy'>{back}</a></div>",
+        heading(kind),
         intro(kind),
-    );
+    )
+}
+
+/// The drill-down "computing…" page: sizing each sub-item (`du` per item) is slow,
+/// so this is shown instantly while the work runs on a background thread; the shell
+/// auto-refreshes and swaps in [`ready_page`] once the sizes land.
+pub fn loading_page(kind: Kind) -> String {
+    let msg = t("Measuring each item's size…", "各項目のサイズを計測中…");
+    format!(
+        "{}<div style='display:flex;align-items:center;gap:12px;padding:16px 18px;\
+         background:#ddf4ff;border:1px solid #b6e3ff;border-radius:8px;font-size:14px'>\
+         <span class='dssp' style='width:20px;height:20px;border-width:3px;display:inline-block'></span>\
+         <span>🔍 {msg}</span></div>",
+        header(kind),
+    )
+}
+
+/// The drill-down picker, rendered from already-computed items (no filesystem work).
+pub fn ready_page(kind: Kind, items: &[Item]) -> String {
+    let mut out = header(kind);
     if items.is_empty() {
         out.push_str(&format!(
             "<p style='color:#57606a'>{}</p>",
@@ -287,7 +311,7 @@ pub fn page(kind: Kind) -> String {
          <input type='hidden' name='kind' value='{}'>",
         kind.as_str()
     ));
-    for it in &items {
+    for it in items {
         out.push_str(&format!(
             "<label style='display:flex;justify-content:space-between;gap:12px;align-items:center;\
              padding:8px 10px;border:1px solid #d0d7de;border-radius:8px;margin:6px 0;background:#fff'>\

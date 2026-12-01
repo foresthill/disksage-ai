@@ -39,8 +39,11 @@ fn sampler_loop() {
     }
 }
 
-/// Serve on 127.0.0.1:port until interrupted. Sequential — fine for a local,
-/// single-user UI.
+/// Serve on 127.0.0.1:port until interrupted. One thread per request so a slow
+/// handler (e.g. the drill-down's `du` walk of ~/Development) can't block the
+/// rest of the UI — before this, a long GET held the single request loop, so
+/// navigating back while it ran appeared to hang. State is `Arc<Mutex<…>>`, so
+/// concurrent handlers are safe; request volume is tiny (local, single user).
 pub fn run(port: u16) -> Result<(), String> {
     // Return an error on bind failure rather than exiting the process — the
     // desktop app runs this on a thread and must survive a port clash.
@@ -67,7 +70,8 @@ pub fn run(port: u16) -> Result<(), String> {
     thread::spawn(sampler_loop);
     eprintln!("DiskSage engine serving on http://127.0.0.1:{port}  (Ctrl-C to stop)");
     for req in server.incoming_requests() {
-        crate::routes::handle(req, &state);
+        let st = state.clone();
+        thread::spawn(move || crate::routes::handle(req, &st));
     }
     Ok(())
 }
