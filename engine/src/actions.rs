@@ -269,10 +269,13 @@ pub(crate) fn settings_save(mut req: Request, state: &State) {
 
 /// Aggregate drill-down POST: trash the selected sub-items (validated
 /// structurally inside breakdown::handle_post, never trusting the posted path).
-pub(crate) fn breakdown(mut req: Request) {
+pub(crate) fn breakdown(mut req: Request, state: &State) {
     let mut body = String::new();
     let _ = req.as_reader().read_to_string(&mut body);
     let loc = crate::breakdown::handle_post(&body); // parse + validate + trash
+                                                    // The item set just changed (things moved to Trash); drop the cache so the
+                                                    // redirect's GET recomputes fresh sizes in the background.
+    state.lock().unwrap().breakdown = None;
     redirect(req, &loc);
 }
 

@@ -76,12 +76,12 @@ pub(crate) fn handle(req: Request, state: &State) {
         ("/check-update", true) => actions::check_update(req, state),
         ("/open-logs", true) => actions::open_logs(req),
         ("/settings", true) => actions::settings_save(req, state),
-        ("/breakdown", true) => actions::breakdown(req),
+        ("/breakdown", true) => actions::breakdown(req, state),
         ("/note", true) => actions::note(req),
         ("/keep", true) => actions::keep(req),
         // GET (or any-method) read routes.
         ("/report", _) => report_page(req, &url),
-        ("/breakdown", _) => breakdown_page(req, &url),
+        ("/breakdown", _) => breakdown_page(req, &url, state),
         ("/note", _) => note_page(req, &url),
         ("/keep", _) => keep_page(req, &url),
         ("/ollama-models", _) => ollama_models(req, &url),
@@ -205,19 +205,45 @@ fn report_page(req: Request, url: &str) {
     }
 }
 
-/// Aggregate drill-down (node_modules / Library caches): GET renders the
-/// per-item picker. (The POST side lives in `actions::breakdown`.)
-fn breakdown_page(req: Request, url: &str) {
-    match reports::query_param(url, "kind").and_then(breakdown::Kind::parse) {
-        Some(kind) => {
-            let body = breakdown::page(kind);
-            html(
-                req,
-                crate::page::shell("scan", t("Scan", "スキャン"), &body, false),
-            );
+/// Aggregate drill-down (node_modules / Library caches): sizing each sub-item is a
+/// slow `du` walk, so it runs on a background thread. The GET returns instantly —
+/// the ready picker if the items for this kind are cached, otherwise a loading page
+/// that auto-refreshes until the background compute lands. (The POST side lives in
+/// `actions::breakdown`.) This, plus per-request threads in `serve`, is what keeps
+/// the page snappy and "back" working while the walk runs.
+fn breakdown_page(req: Request, url: &str, state: &State) {
+    let kind = match reports::query_param(url, "kind").and_then(breakdown::Kind::parse) {
+        Some(k) => k,
+        None => return not_found(req, "not found"),
+    };
+    // Cached for this kind? Otherwise ensure a background compute is running.
+    let cached: Option<Vec<breakdown::Item>> = {
+        let mut s = state.lock().unwrap();
+        match &s.breakdown {
+            Some((k, items)) if *k == kind => Some(items.clone()),
+            _ => {
+                if s.breakdown_running != Some(kind) {
+                    s.breakdown_running = Some(kind);
+                    let st = state.clone();
+                    std::thread::spawn(move || {
+                        let items = breakdown::items(kind);
+                        let mut s = st.lock().unwrap();
+                        s.breakdown = Some((kind, items));
+                        s.breakdown_running = None;
+                    });
+                }
+                None
+            }
         }
-        None => not_found(req, "not found"),
-    }
+    };
+    let (body, refresh) = match cached {
+        Some(items) => (breakdown::ready_page(kind, &items), false),
+        None => (breakdown::loading_page(kind), true),
+    };
+    html(
+        req,
+        crate::page::shell("scan", t("Scan", "スキャン"), &body, refresh),
+    );
 }
 
 /// Per-finding note editor (GET). Notes are plain data keyed by the path string

@@ -32,6 +32,13 @@ pub(crate) struct ScanState {
     /// A newer release found by the background update check (None = up to date,
     /// check disabled, offline, or app version unknown).
     pub(crate) update: Option<crate::update::Latest>,
+    /// Cached drill-down items for the aggregate findings (node_modules / caches).
+    /// Computed off the request path — the per-item `du` walk is slow — so the
+    /// `/breakdown` page returns instantly with a loading banner, then the sizes
+    /// land on the next auto-refresh. Holds the kind it was computed for.
+    pub(crate) breakdown: Option<(crate::breakdown::Kind, Vec<crate::breakdown::Item>)>,
+    /// The kind currently being computed in the background (None = idle).
+    pub(crate) breakdown_running: Option<crate::breakdown::Kind>,
 }
 
 pub(crate) type State = Arc<Mutex<ScanState>>;
@@ -56,6 +63,7 @@ pub(crate) fn trigger_scan(state: State) {
         s.drive_running = false;
         s.chat.clear(); // the conversation was about the previous findings
         s.chat_running = false;
+        s.breakdown = None; // drill-down items may have changed (e.g. after a delete)
         s.scanning = false;
     });
 }
