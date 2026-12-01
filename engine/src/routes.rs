@@ -77,10 +77,12 @@ pub(crate) fn handle(req: Request, state: &State) {
         ("/settings", true) => actions::settings_save(req, state),
         ("/breakdown", true) => actions::breakdown(req),
         ("/note", true) => actions::note(req),
+        ("/keep", true) => actions::keep(req),
         // GET (or any-method) read routes.
         ("/report", _) => report_page(req, &url),
         ("/breakdown", _) => breakdown_page(req, &url),
         ("/note", _) => note_page(req, &url),
+        ("/keep", _) => keep_page(req, &url),
         ("/ollama-models", _) => ollama_models(req, &url),
         ("/ai-status", _) => ai_status(req),
         ("/disk-usage", _) => disk_usage(req),
@@ -234,6 +236,23 @@ fn note_page(req: Request, url: &str) {
     );
 }
 
+/// Standing "keep this kind" editor (GET), keyed by the finding's pattern id. Like
+/// notes, the key is catalog data (a pattern id), not a filesystem path — so no
+/// path whitelist is needed. (The POST side lives in `actions::keep`.)
+fn keep_page(req: Request, url: &str) {
+    let id = reports::query_param(url, "id")
+        .map(percent_decode)
+        .unwrap_or_default();
+    let from = reports::query_param(url, "from")
+        .map(percent_decode)
+        .unwrap_or_default();
+    let body = crate::keep::page(&id, &from);
+    html(
+        req,
+        crate::page::shell("scan", t("Scan", "スキャン"), &body, false),
+    );
+}
+
 /// Live Ollama probe for the Settings "test & fetch models" button: GET the model
 /// list from the URL the user is *typing* (query param), without saving first.
 /// Returns JSON {ok, models|error}. Runs on the request thread (fine for a local,
@@ -269,7 +288,7 @@ fn ai_preview(req: Request, state: &State) {
         let s = state.lock().unwrap();
         s.findings.clone()
     };
-    let body = crate::ai_preview::page_html(findings.as_deref());
+    let body = crate::ai_preview_page::page_html(findings.as_deref());
     html(
         req,
         crate::page::shell("scan", t("Scan", "スキャン"), &body, false),

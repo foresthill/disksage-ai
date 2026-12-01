@@ -9,10 +9,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
-use crate::lang::t;
 use crate::mask;
 use crate::scan::Finding;
-use crate::util::{esc, human, percent_encode};
 
 /// One finding as it would be sent: the real path (shown locally only), the
 /// masked path/description that actually leave, and whether anything was masked.
@@ -25,22 +23,32 @@ pub struct Row {
     /// names already anonymized in the paths); the preview shows it so the user can
     /// redact before sending.
     pub masked_note: Option<String>,
+    /// The standing "keep this kind" decision's reason for this finding's pattern,
+    /// masked with the same aliases. `None` when the kind isn't kept; `Some("")`
+    /// when it's kept without a reason (presence is what matters). Catalog-keyed
+    /// (by pattern id) but the reason is user free text, so it's masked and shown
+    /// in the preview like a note.
+    pub masked_keep: Option<String>,
     pub anonymized: bool,
     pub pattern_id: &'static str,
     pub severity: &'static str,
     pub size: u64,
 }
 
-/// Mask every finding's path (registering its aliases), then its description and
-/// the user's note with the same aliases — identical to what `ai::user_text`
-/// sends. Reads the user's notes once from disk.
+/// Mask every finding's path (registering its aliases), then its description, the
+/// user's note and any standing "keep this kind" reason with the same aliases —
+/// identical to what `ai::user_text` sends. Reads the notes + keep maps once.
 pub fn rows(findings: &[Finding]) -> Vec<Row> {
-    rows_with_notes(findings, &crate::notes::all())
+    rows_with_context(findings, &crate::notes::all(), &crate::keep::all())
 }
 
-/// The masking core, with the notes map injected so it can be unit-tested without
-/// touching the real `notes.json`.
-fn rows_with_notes(findings: &[Finding], notes: &BTreeMap<String, String>) -> Vec<Row> {
+/// The masking core, with the notes + keep maps injected so it can be unit-tested
+/// without touching the real `notes.json` / `keep.json`.
+fn rows_with_context(
+    findings: &[Finding],
+    notes: &BTreeMap<String, String>,
+    keeps: &BTreeMap<String, String>,
+) -> Vec<Row> {
     let mut aliases = mask::Aliases::new();
     findings
         .iter()
@@ -51,12 +59,17 @@ fn rows_with_notes(findings: &[Finding], notes: &BTreeMap<String, String>) -> Ve
             // so a name already anonymized in a path is scrubbed here too.
             let masked_note =
                 crate::notes::for_path(notes, &f.path).map(|n| mask::mask_text(n, &aliases));
+            // The standing keep decision's reason (if the kind is kept) is masked
+            // the same way. `Some("")` = kept without a reason.
+            let masked_keep =
+                crate::keep::reason_for(keeps, f.id).map(|r| mask::mask_text(r, &aliases));
             Row {
                 anonymized: masked_path != f.path,
                 real_path: f.path.clone(),
                 masked_path,
                 masked_desc,
                 masked_note,
+                masked_keep,
                 pattern_id: f.id,
                 severity: f.severity,
                 size: f.size,
@@ -92,6 +105,17 @@ fn items_from_rows(rows: &[Row]) -> Vec<Value> {
                 // The user's own context about this item (pull-only: read at
                 // judgment time, never stored back or used to train).
                 item["user_note"] = Value::String(note.clone());
+            }
+            if let Some(reason) = &r.masked_keep {
+                // Layer-2 personal knowledge: the user has decided to always keep
+                // this *kind*. 個人優先 — advice should respect it (it never
+                // overrides a Layer-0 safety rule). Reason is optional.
+                let mut sd = serde_json::Map::new();
+                sd.insert("keep".into(), Value::Bool(true));
+                if !reason.is_empty() {
+                    sd.insert("reason".into(), Value::String(reason.clone()));
+                }
+                item["standing_decision"] = Value::Object(sd);
             }
             if let Some(recipe) = recipe_value(r.pattern_id) {
                 // Layer-1 "collective knowledge": the pattern's curated deletion
@@ -130,121 +154,6 @@ fn recipe_value(id: &str) -> Option<Value> {
     }
 }
 
-/// The recipe rendered for the preview table (text, not masked — same catalog data
-/// that `recipe_value` sends), so the user sees it before it leaves. Empty when the
-/// pattern has no recipe.
-fn recipe_preview(id: &str, label: &str) -> String {
-    let r = match crate::patterns::recipe_for(id) {
-        Some(r) => r,
-        None => return String::new(),
-    };
-    let mut bits: Vec<String> = Vec::new();
-    if !r.why_safe.is_empty() {
-        bits.push(esc(&r.why_safe));
-    }
-    if let Some(c) = &r.reclaim {
-        bits.push(esc(c));
-    }
-    if let Some(c) = &r.caveat {
-        bits.push(esc(c));
-    }
-    if let Some(s) = &r.source {
-        bits.push(esc(s));
-    }
-    if bits.is_empty() {
-        return String::new();
-    }
-    format!(
-        "<div style='margin-top:4px;color:#8c959f'>📘 {label}: {}</div>",
-        bits.join(" · ")
-    )
-}
-
-/// The /ai-preview page body: a table of real → masked, exactly what the AI gets.
-pub fn page_html(findings: Option<&[Finding]>) -> String {
-    let heading = t(
-        "<h2 style='font-size:18px;margin:2px 0 4px'>🔒 What the AI receives</h2>",
-        "<h2 style='font-size:18px;margin:2px 0 4px'>🔒 AI に渡す内容</h2>",
-    );
-    let intro = t(
-        "Exactly the metadata that would be sent — file contents are never sent, and nothing is sent until you press \"Ask the AI\". User/app names are masked to &lt;dirN&gt;. Your own notes are included as context (also masked); since a note is free text, review it below and edit the note if anything in it should not be sent. Each finding's deletion guide (from the built-in pattern library — no personal data) is also included.",
-        "送信されるメタデータそのものです。ファイル内容は送られず、「AIに判定してもらう」を押すまで何も送信しません。ユーザー/アプリ名は &lt;dirN&gt; にマスクされます。あなたのメモも文脈として同梱します（同様にマスク）。メモは自由文のため、下の内容を確認し、送りたくない記述があればメモを編集してください。各検出項目の「削除ガイド」（組み込みパターン由来・個人情報なし）も同梱されます。",
-    );
-    let back = t("← Back to Scan", "← スキャンに戻る");
-    let mut out = format!(
-        "{heading}<div style='color:#57606a;font-size:13px;margin-bottom:6px'>{intro}</div>\
-         <div style='margin-bottom:14px'><a href='/'>{back}</a></div>"
-    );
-    let rows = match findings {
-        Some(f) if !f.is_empty() => rows(f),
-        _ => {
-            out.push_str(&format!(
-                "<p style='color:#57606a'>{}</p>",
-                t(
-                    "No findings yet — run a scan first.",
-                    "まだ検出結果がありません。先にスキャンしてください。"
-                )
-            ));
-            return out;
-        }
-    };
-    let (h_real, h_masked, h_desc) = (
-        t("Real path (local only)", "実パス（ローカルのみ）"),
-        t("Sent as (masked)", "送信される値（マスク後）"),
-        t("Description sent", "送信される説明"),
-    );
-    out.push_str(&format!(
-        "<table style='width:100%;border-collapse:collapse;font-size:13px'>\
-         <thead><tr style='text-align:left;color:#57606a'>\
-         <th style='padding:6px 8px;border-bottom:1px solid #d0d7de'>{h_real}</th>\
-         <th style='padding:6px 8px;border-bottom:1px solid #d0d7de'>{h_masked}</th>\
-         <th style='padding:6px 8px;border-bottom:1px solid #d0d7de'>{h_desc}</th></tr></thead><tbody>"
-    ));
-    let note_label = t("note", "メモ");
-    let edit_label = t("edit", "編集");
-    let add_label = t("📝 Add a note", "📝 メモを書く");
-    let guide_label = t("guide sent", "同梱ガイド");
-    for r in &rows {
-        let mark = if r.anonymized {
-            " <span style='color:#1a7f37;font-size:11px'>✓ masked</span>"
-        } else {
-            ""
-        };
-        // Link to the note editor (keyed by the real path, local-only) so the intro's
-        // promise — "edit the note if anything should not be sent" — has a way to act.
-        // `from=preview` returns here after saving, not to the Scan page.
-        let href = format!("/note?path={}&from=preview", percent_encode(&r.real_path));
-        // Show the user's note under the description, exactly as it would be sent, so
-        // they can spot anything to redact — with a link to edit it (or add one) here.
-        let note = match &r.masked_note {
-            Some(n) => format!(
-                "<div style='margin-top:4px;color:#57606a'>📝 {note_label}: {} \
-                 <a href='{href}' style='font-size:11px'>({edit_label})</a></div>",
-                esc(n)
-            ),
-            None => format!(
-                "<div style='margin-top:4px'>\
-                 <a href='{href}' style='font-size:11px'>{add_label}</a></div>"
-            ),
-        };
-        // The deletion guide that goes with this finding (catalog text, unmasked),
-        // shown so the preview matches the payload exactly.
-        let guide = recipe_preview(r.pattern_id, guide_label);
-        out.push_str(&format!(
-            "<tr>\
-             <td style='padding:6px 8px;border-bottom:1px solid #eaeef2;color:#8c959f'>{}</td>\
-             <td style='padding:6px 8px;border-bottom:1px solid #eaeef2'>{}{mark}</td>\
-             <td style='padding:6px 8px;border-bottom:1px solid #eaeef2'>{} <span style='color:#8c959f'>({})</span>{note}{guide}</td></tr>",
-            esc(&r.real_path),
-            esc(&r.masked_path),
-            esc(&r.masked_desc),
-            human(r.size),
-        ));
-    }
-    out.push_str("</tbody></table>");
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,7 +180,7 @@ mod tests {
             "~/Development/SecretProj/node_modules".to_string(),
             "SecretProj is an old client project — keep for now".to_string(),
         );
-        let rows = rows_with_notes(&f, &notes);
+        let rows = rows_with_context(&f, &notes, &BTreeMap::new());
         let note = rows[0].masked_note.as_deref().expect("note present");
         // The name anonymized in the path (<dir1>) is scrubbed from the note too.
         assert!(note.contains("<dir1>"), "note not masked: {note}");
@@ -284,7 +193,7 @@ mod tests {
     #[test]
     fn no_note_means_none_and_no_user_note_field() {
         let f = vec![finding("ollama_models", "~/.ollama/models")];
-        let rows = rows_with_notes(&f, &BTreeMap::new());
+        let rows = rows_with_context(&f, &BTreeMap::new(), &BTreeMap::new());
         assert!(rows[0].masked_note.is_none());
         // And the JSON item carries no user_note key when there's no note.
         let items = items_from_rows(&rows);
@@ -298,7 +207,7 @@ mod tests {
             finding("npm_cache", "~/.npm/_cacache"),
             finding("ollama_models", "~/.ollama/models"),
         ];
-        let items = items_from_rows(&rows_with_notes(&f, &BTreeMap::new()));
+        let items = items_from_rows(&rows_with_context(&f, &BTreeMap::new(), &BTreeMap::new()));
         let recipe = items[0].get("recipe").expect("npm_cache item has a recipe");
         assert!(recipe.get("why_safe").is_some());
         assert!(recipe["source"].as_str().unwrap().starts_with("https://"));
@@ -317,9 +226,45 @@ mod tests {
             "~/Development/SecretProj/node_modules".to_string(),
             "SecretProj: paused client work".to_string(),
         );
-        let items = items_from_rows(&rows_with_notes(&f, &notes));
+        let items = items_from_rows(&rows_with_context(&f, &notes, &BTreeMap::new()));
         let note = items[0]["user_note"].as_str().expect("user_note present");
         assert!(note.contains("<dir1>"));
         assert!(!note.contains("SecretProj"));
+    }
+
+    #[test]
+    fn standing_decision_is_attached_masked_and_only_for_kept_kinds() {
+        let f = vec![
+            finding(
+                "node_modules_aggregate",
+                "~/Development/SecretProj/node_modules",
+            ),
+            finding("ollama_models", "~/.ollama/models"),
+        ];
+        let mut keeps = BTreeMap::new();
+        // Kept with a free-text reason that names a dir masked in the path.
+        keeps.insert(
+            "node_modules_aggregate".to_string(),
+            "SecretProj is a paused client — never touch it".to_string(),
+        );
+        let items = items_from_rows(&rows_with_context(&f, &BTreeMap::new(), &keeps));
+        let sd = &items[0]["standing_decision"];
+        assert_eq!(sd["keep"], serde_json::json!(true));
+        let reason = sd["reason"].as_str().expect("reason present");
+        assert!(reason.contains("<dir1>"), "reason masked: {reason}");
+        assert!(!reason.contains("SecretProj"), "raw name leaked: {reason}");
+        // A kind that isn't kept carries no standing_decision.
+        assert!(items[1].get("standing_decision").is_none());
+    }
+
+    #[test]
+    fn standing_decision_without_a_reason_has_keep_but_no_reason_field() {
+        let f = vec![finding("coresimulator_devices", "~/Library/.../Devices")];
+        let mut keeps = BTreeMap::new();
+        keeps.insert("coresimulator_devices".to_string(), String::new());
+        let items = items_from_rows(&rows_with_context(&f, &BTreeMap::new(), &keeps));
+        let sd = &items[0]["standing_decision"];
+        assert_eq!(sd["keep"], serde_json::json!(true));
+        assert!(sd.get("reason").is_none(), "no reason key when blank");
     }
 }

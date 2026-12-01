@@ -131,6 +131,16 @@ pub fn recipe_for(id: &str) -> Option<Recipe> {
     all().iter().find(|p| p.id == id).and_then(|p| p.recipe())
 }
 
+/// The human label for a pattern id in the active language, if it's a library
+/// pattern. Code-only findings (iphone_backup, flow_type, …) return None, so
+/// callers fall back to the raw id.
+pub fn label_for(id: &str) -> Option<String> {
+    all()
+        .iter()
+        .find(|p| p.id == id)
+        .map(|p| p.label().to_string())
+}
+
 fn expand(home: &Path, p: &str) -> PathBuf {
     match p.strip_prefix("~/") {
         Some(rest) => home.join(rest),

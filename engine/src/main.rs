@@ -51,6 +51,14 @@ fn cmd_ai(yes: bool, ai_log: bool) {
         if let Some(note) = &r.masked_note {
             println!("       📝 note: {note}");
         }
+        // Standing "keep this kind" decision (masked reason), sent as context too.
+        if let Some(reason) = &r.masked_keep {
+            if reason.is_empty() {
+                println!("       ✋ keep this kind");
+            } else {
+                println!("       ✋ keep this kind: {reason}");
+            }
+        }
         // The pattern's deletion guide is sent too (built-in catalog text, no
         // personal data) — show it so the preview matches the payload.
         if let Some(rec) = disksage_engine::patterns::recipe_for(r.pattern_id) {
