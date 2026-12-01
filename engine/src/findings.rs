@@ -206,11 +206,12 @@ pub fn findings_html(findings: &[Finding], ai: Option<&[Judgment]>) -> String {
             "<div style='border-left:4px solid {c};background:#fff;border:1px solid #d0d7de;\
              border-radius:8px;padding:12px 14px;margin:0'>\
              <div>{checkbox}<span style='background:{c};color:#fff;font-size:11px;padding:2px 8px;\
-             border-radius:10px'>{}</span></div>\
+             border-radius:10px'>{}</span>{}</div>\
              <div style='margin-top:6px'>{}</div>\
              {}\
              <div style='font-size:13px;margin-top:4px'>💡 {}</div>{}{}{}{}{}</div>",
             esc(&f.severity.to_uppercase()),
+            crate::provenance::detection_badge(f.id),
             esc(&f.description),
             path_cell(&f.path),
             esc(&f.action),

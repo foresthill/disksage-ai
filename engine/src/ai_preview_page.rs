@@ -110,6 +110,9 @@ pub fn page_html(findings: Option<&[Finding]>) -> String {
                  <a href='{href}' style='font-size:11px'>{add_label}</a></div>"
             ),
         };
+        // Provenance of the detection (§8.1): built-in vs community pattern — shown
+        // so the user knows the source of the item being sent, same as on the card.
+        let prov = crate::provenance::detection_badge(r.pattern_id);
         // The deletion guide that goes with this finding (catalog text, unmasked),
         // shown so the preview matches the payload exactly.
         let guide = recipe_preview(r.pattern_id, guide_label);
@@ -128,7 +131,7 @@ pub fn page_html(findings: Option<&[Finding]>) -> String {
             "<tr>\
              <td style='padding:6px 8px;border-bottom:1px solid #eaeef2;color:#8c959f'>{}</td>\
              <td style='padding:6px 8px;border-bottom:1px solid #eaeef2'>{}{mark}</td>\
-             <td style='padding:6px 8px;border-bottom:1px solid #eaeef2'>{} <span style='color:#8c959f'>({})</span>{note}{keep}{guide}</td></tr>",
+             <td style='padding:6px 8px;border-bottom:1px solid #eaeef2'>{} <span style='color:#8c959f'>({})</span>{prov}{note}{keep}{guide}</td></tr>",
             esc(&r.real_path),
             esc(&r.masked_path),
             esc(&r.masked_desc),

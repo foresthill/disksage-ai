@@ -70,12 +70,23 @@ pub struct Recipe {
     pub source: Option<String>,
 }
 
+/// Where a pattern came from — its provenance (§8.1). `BuiltIn` patterns ship in
+/// the bundled `builtin.json` (reviewed in the repo); `Community` ones are loaded
+/// from `$DISKSAGE_HOME/patterns.json`, added by the user or the community library.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Origin {
+    BuiltIn,
+    Community,
+}
+
 /// A compiled pattern. `id`/`severity` are interned to `&'static str` (once, at
 /// load) so `Finding` keeps its cheap static fields; labels/actions stay owned.
 pub struct Pattern {
     pub id: &'static str,
     pub severity: &'static str,
     pub threshold: u64,
+    /// Provenance of this pattern (built-in vs community/user patterns.json).
+    pub origin: Origin,
     paths: Vec<String>, // ~-relative candidates, first existing wins
     label_en: String,
     label_ja: String,
@@ -141,6 +152,15 @@ pub fn label_for(id: &str) -> Option<String> {
         .map(|p| p.label().to_string())
 }
 
+/// The provenance of a JSON-library pattern id: `Some(BuiltIn)` for a bundled
+/// pattern, `Some(Community)` for one from `$DISKSAGE_HOME/patterns.json`. Code-only
+/// bespoke findings (iphone_backup, apfs_snapshots, …) aren't in the JSON library,
+/// so they return `None` — callers treat that as built-in, since they ship in the
+/// binary too.
+pub fn origin_for(id: &str) -> Option<Origin> {
+    all().iter().find(|p| p.id == id).map(|p| p.origin)
+}
+
 fn expand(home: &Path, p: &str) -> PathBuf {
     match p.strip_prefix("~/") {
         Some(rest) => home.join(rest),
@@ -159,7 +179,7 @@ fn severity(s: &str) -> &'static str {
     }
 }
 
-fn compile(j: PatternJson) -> Pattern {
+fn compile(j: PatternJson, origin: Origin) -> Pattern {
     let mut paths = Vec::new();
     if let Some(p) = j.path {
         paths.push(p);
@@ -169,6 +189,7 @@ fn compile(j: PatternJson) -> Pattern {
         id: Box::leak(j.id.into_boxed_str()),
         severity: severity(&j.severity),
         threshold: (j.threshold_gib * GIB) as u64,
+        origin,
         paths,
         label_en: j.label_en,
         label_ja: j.label_ja,
@@ -178,11 +199,11 @@ fn compile(j: PatternJson) -> Pattern {
     }
 }
 
-fn parse(text: &str) -> Vec<Pattern> {
+fn parse(text: &str, origin: Origin) -> Vec<Pattern> {
     serde_json::from_str::<Vec<PatternJson>>(text)
         .unwrap_or_default()
         .into_iter()
-        .map(compile)
+        .map(|j| compile(j, origin))
         .collect()
 }
 
@@ -199,10 +220,10 @@ pub fn all() -> &'static [Pattern] {
     static CACHE: OnceLock<Vec<Pattern>> = OnceLock::new();
     CACHE
         .get_or_init(|| {
-            let mut list = parse(BUILTIN);
+            let mut list = parse(BUILTIN, Origin::BuiltIn);
             if let Some(f) = user_file() {
                 if let Ok(txt) = std::fs::read_to_string(&f) {
-                    list.extend(parse(&txt));
+                    list.extend(parse(&txt, Origin::Community));
                 }
             }
             list
@@ -216,7 +237,7 @@ mod tests {
 
     #[test]
     fn builtin_json_parses_and_has_expected_patterns() {
-        let list = parse(BUILTIN);
+        let list = parse(BUILTIN, Origin::BuiltIn);
         assert!(list.len() >= 9, "expected the built-in patterns to load");
         let ids: Vec<&str> = list.iter().map(|p| p.id).collect();
         for id in [
@@ -236,7 +257,7 @@ mod tests {
 
     #[test]
     fn recipes_parse_and_resolve_when_present() {
-        let list = parse(BUILTIN);
+        let list = parse(BUILTIN, Origin::BuiltIn);
         // npm_cache carries a full recipe with a cited source.
         let npm = list.iter().find(|p| p.id == "npm_cache").unwrap();
         let r = npm.recipe().expect("npm_cache has a recipe");
@@ -258,16 +279,32 @@ mod tests {
     #[test]
     fn patterns_without_a_recipe_return_none() {
         // A pattern that declares no recipe must parse fine and yield None.
-        let list = parse(BUILTIN);
+        let list = parse(BUILTIN, Origin::BuiltIn);
         let ollama = list.iter().find(|p| p.id == "ollama_models").unwrap();
         assert!(ollama.recipe().is_none());
+    }
+
+    #[test]
+    fn parsed_patterns_carry_their_origin() {
+        // §8.1 provenance: a pattern remembers whether it is built-in or community.
+        let builtin = parse(BUILTIN, Origin::BuiltIn);
+        assert!(builtin.iter().all(|p| p.origin == Origin::BuiltIn));
+        // A pattern parsed from a (simulated) user patterns.json is Community.
+        let user = parse(
+            r#"[{"id":"custom_tool","path":"~/.custom","threshold_gib":1,
+                 "severity":"safe","label_en":"x","label_ja":"x",
+                 "action_en":"y","action_ja":"y"}]"#,
+            Origin::Community,
+        );
+        assert_eq!(user.len(), 1);
+        assert_eq!(user[0].origin, Origin::Community);
     }
 
     #[test]
     fn cross_platform_patterns_carry_a_windows_candidate_path() {
         // Patterns whose macOS location differs from Windows must also list the
         // Windows (~/AppData/Local/...) path so detection works there too.
-        let list = parse(BUILTIN);
+        let list = parse(BUILTIN, Origin::BuiltIn);
         for id in ["npm_cache", "pnpm_store", "android_sdk"] {
             let p = list.iter().find(|p| p.id == id).unwrap();
             assert!(
