@@ -14,6 +14,17 @@ use crate::util::{esc, human};
 /// silently broke the earlier inline version.)
 pub const BUSY_LINK_CLASS: &str = "dsbusy";
 
+/// Two-column workspace for the Scan page: the findings list on the left, the AI
+/// assistant (judge button + token usage + follow-up chat) in a column on the
+/// right, so you can read the list and ask about it side by side. Collapses to a
+/// single stacked column on a narrow window. Emitted once, with the grid.
+/// `min-width:0` lets the left column's long paths wrap instead of stretching it.
+pub const SCAN_GRID_STYLE: &str = "<style>\
+.ds-scan-grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;align-items:start}\
+.ds-scan-grid>*{min-width:0}\
+.ds-col-ai>:first-child{margin-top:0}\
+@media(max-width:900px){.ds-scan-grid{grid-template-columns:1fr}}</style>";
+
 /// The left sidebar nav. `active` is the current section key (scan/reports/settings).
 fn sidebar(active: &str) -> String {
     let item = |href: &str, icon: &str, label: &str, key: &str| {

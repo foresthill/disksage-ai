@@ -10,13 +10,13 @@ use crate::scan::Finding;
 use crate::trash;
 use crate::util::esc;
 
-/// Lay the finding cards out in a responsive 2-column grid (collapses to 1 column
-/// on a narrow window). `minmax(0,1fr)` + `overflow-wrap:anywhere` keep a long
-/// path from blowing the column width out. Emitted once with the list.
+/// Lay the finding cards out in a single column (one card per row). The Scan page
+/// puts this list in the left column of a two-column workspace (findings | AI
+/// assistant — see `page::SCAN_GRID_STYLE`), so the cards themselves stack. A
+/// long path can't blow the width out thanks to `overflow-wrap:anywhere`.
 const CARDS_STYLE: &str = "<style>\
-.ds-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}\
-.ds-cards>div{overflow-wrap:anywhere}\
-@media(max-width:720px){.ds-cards{grid-template-columns:1fr}}</style>";
+.ds-cards{display:grid;grid-template-columns:1fr;gap:10px;align-items:start}\
+.ds-cards>div{overflow-wrap:anywhere}</style>";
 
 fn sev_rank(s: &str) -> u8 {
     match s {
