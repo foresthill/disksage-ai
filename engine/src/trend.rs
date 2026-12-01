@@ -160,7 +160,8 @@ fn parse_line(l: &str) -> Option<Point> {
 }
 
 /// The `/trend` page body: a free-space line chart over time, plus the latest
-/// value and the change since the first recorded point.
+/// value, how much free space moved over the last week and month, and the change
+/// since the first recorded point.
 pub fn trend_html() -> String {
     let heading = format!(
         "<h2 style='font-size:18px;margin:2px 0 4px'>{}</h2>\
@@ -183,26 +184,28 @@ pub fn trend_html() -> String {
     }
     let latest = pts.last().unwrap();
     let first = pts.first().unwrap();
-    let delta = latest.free as i128 - first.free as i128;
-    let (sign, color) = if delta >= 0 {
-        ("+", "#1a7f37")
-    } else {
-        ("−", "#d1242f")
-    };
+    // Lifetime change (kept — "最初からの増減") plus the two period deltas people
+    // actually watch: how free space moved over the last week and the last month.
+    let since_first = latest.free as i128 - first.free as i128;
+    let week = period_delta(&pts, 7);
+    let month = period_delta(&pts, 30);
     let summary = format!(
         "<div style='display:flex;gap:24px;flex-wrap:wrap;margin-bottom:16px'>\
          <div><div style='color:#57606a;font-size:12px'>{}</div>\
          <div style='font-size:20px;font-weight:700'>{}</div></div>\
-         <div><div style='color:#57606a;font-size:12px'>{}</div>\
-         <div style='font-size:20px;font-weight:700;color:{color}'>{sign}{}</div></div>\
+         {week_tile}{month_tile}{since_tile}\
          <div><div style='color:#57606a;font-size:12px'>{}</div>\
          <div style='font-size:20px;font-weight:700'>{}</div></div></div>",
         t("Free now", "現在の空き"),
         human(latest.free),
-        t("Change since first point", "最初からの増減"),
-        human(delta.unsigned_abs() as u64),
         t("Points recorded", "記録点数"),
         pts.len(),
+        week_tile = delta_tile(t("Last 7 days", "直近1週間"), week),
+        month_tile = delta_tile(t("Last 30 days", "直近1ヶ月"), month),
+        since_tile = delta_tile(
+            t("Change since first point", "最初からの増減"),
+            Some(since_first)
+        ),
     );
     let chart = if pts.len() < 2 {
         format!(
@@ -216,6 +219,45 @@ pub fn trend_html() -> String {
         svg_chart(&downsample(&pts))
     };
     format!("{heading}{summary}{chart}")
+}
+
+/// Net change in free space over the last `days` days: `free now` minus the free
+/// space at the first recorded point that still falls inside the window. Returns
+/// `None` when the window holds only the latest point (nothing to compare against
+/// — e.g. history younger than `days`, or a single point). Uses the full series,
+/// not the downsampled chart points, so the figure is exact. A point whose
+/// timestamp can't be parsed is skipped as a reference candidate.
+fn period_delta(pts: &[Point], days: i64) -> Option<i128> {
+    let last = pts.len().checked_sub(1)?;
+    let cutoff = Local::now().naive_local() - Duration::days(days);
+    let ref_idx = pts
+        .iter()
+        .position(|p| parse_ts(&p.ts).map(|t| t >= cutoff).unwrap_or(false))?;
+    if ref_idx >= last {
+        return None; // the window contains only the most recent point
+    }
+    Some(pts[last].free as i128 - pts[ref_idx].free as i128)
+}
+
+/// One summary tile: a muted label over a bold figure. A signed delta is green for
+/// a gain (+) and red for a loss (−); `None` (not enough history) shows a muted "—"
+/// so the tile layout stays stable and the feature is still visible.
+fn delta_tile(label: &str, delta: Option<i128>) -> String {
+    let value = match delta {
+        Some(d) => {
+            let (sign, color) = if d >= 0 {
+                ("+", "#1a7f37")
+            } else {
+                ("−", "#d1242f")
+            };
+            format!(
+                "<div style='font-size:20px;font-weight:700;color:{color}'>{sign}{}</div>",
+                human(d.unsigned_abs() as u64),
+            )
+        }
+        None => "<div style='font-size:20px;font-weight:700;color:#8c959f'>—</div>".to_string(),
+    };
+    format!("<div><div style='color:#57606a;font-size:12px'>{label}</div>{value}</div>",)
 }
 
 /// A minimal, dependency-free SVG line chart of free space over the recorded
@@ -442,6 +484,47 @@ mod tests {
         assert!(out.iter().filter(|p| p.scan).count() == 2);
         // …and the most recent point is always kept.
         assert_eq!(out.last().unwrap().free, 4999);
+    }
+
+    fn at(days_ago: i64, free: u64) -> Point {
+        Point {
+            ts: (Local::now().naive_local() - Duration::days(days_ago))
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string(),
+            free,
+            scan: false,
+        }
+    }
+
+    #[test]
+    fn period_delta_measures_change_within_the_window() {
+        // Points at 40, 20, 3, 0 days ago.
+        let pts = vec![at(40, 100), at(20, 300), at(3, 500), at(0, 450)];
+        // Last 7 days: first in-window point is the 3-days-ago one (500) → 450−500.
+        assert_eq!(period_delta(&pts, 7), Some(450i128 - 500));
+        // Last 30 days: first in-window point is the 20-days-ago one (300) → 450−300;
+        // the 40-days-ago point is outside the window and ignored.
+        assert_eq!(period_delta(&pts, 30), Some(450i128 - 300));
+    }
+
+    #[test]
+    fn period_delta_is_none_without_enough_history() {
+        // A single point: nothing to compare against.
+        let one = vec![at(0, 10)];
+        assert_eq!(period_delta(&one, 7), None);
+        // Only the latest point falls inside the 7-day window (the other is older),
+        // so there's still no earlier reference within the period.
+        let pts = vec![at(40, 10), at(0, 25)];
+        assert_eq!(period_delta(&pts, 7), None);
+        // Widen to 60 days and the older point becomes a valid reference.
+        assert_eq!(period_delta(&pts, 60), Some(25i128 - 10));
+    }
+
+    #[test]
+    fn delta_tile_signs_and_handles_missing() {
+        assert!(delta_tile("x", Some(5)).contains('+'));
+        assert!(delta_tile("x", Some(-5)).contains('−'));
+        assert!(delta_tile("x", None).contains('—'));
     }
 
     #[test]
