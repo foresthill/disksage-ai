@@ -91,27 +91,61 @@ pub fn shell(active: &str, title: &str, body: &str, refresh: bool) -> String {
 }
 
 /// A "new version available" banner, shown at the top of the Scan page when the
-/// update check found a newer release. Links to the Releases page — no download.
+/// update check found a newer release.
+///
+/// Inside the desktop app it offers **Update now**, which POSTs `/check-update` to
+/// run the in-app updater (download + install + restart) — the same flow as the
+/// tray's "Check for Updates…", so the user never has to visit a download page. The
+/// dev CLI has no updater, so it falls back to a link that opens the Releases page.
 pub fn update_banner(tag: &str, _url: &str) -> String {
+    banner_html(tag, crate::update::can_self_update())
+}
+
+/// The banner body, split out so both branches (in-app updater vs. Releases link)
+/// are testable without the process-global trigger.
+fn banner_html(tag: &str, self_update: bool) -> String {
     let tag = esc(tag);
-    let (msg, link) = if is_ja() {
-        (
-            format!("⬆️ 新しいバージョン {tag} が公開されています。"),
-            "ダウンロード",
+    let msg = if is_ja() {
+        format!("⬆️ 新しいバージョン {tag} が公開されています。")
+    } else {
+        format!("⬆️ A new version {tag} is available.")
+    };
+    // Plain-link button style (POST, not <a target=_blank>, which does nothing in
+    // the Tauri webview). The engine never trusts a client-supplied URL.
+    let link_btn = "background:none;border:0;color:#0969da;cursor:pointer;\
+         font-weight:600;font-size:14px;text-decoration:underline;padding:0";
+    let action = if self_update {
+        // Primary: run the in-app updater (/check-update → app's own updater). A
+        // muted secondary link still opens the release notes for anyone who wants
+        // to read what changed before updating.
+        let (update_now, notes) = if is_ja() {
+            ("今すぐ更新", "リリースノート")
+        } else {
+            ("Update now", "Release notes")
+        };
+        format!(
+            "<form method='post' action='/check-update' style='display:inline'>\
+             <button type='submit' style='background:#0969da;border:0;color:#fff;cursor:pointer;\
+             font-weight:600;font-size:13px;border-radius:6px;padding:5px 12px'>{update_now} →</button>\
+             </form> \
+             <form method='post' action='/open-update' style='display:inline;margin-left:8px'>\
+             <button type='submit' style='{link_btn}'>{notes}</button></form>"
         )
     } else {
-        (format!("⬆️ A new version {tag} is available."), "Download")
+        // No in-app updater (dev CLI): just open the Releases page to download.
+        let link = if is_ja() {
+            "ダウンロード"
+        } else {
+            "Download"
+        };
+        format!(
+            "<form method='post' action='/open-update' style='display:inline'>\
+             <button type='submit' style='{link_btn}'>{link} →</button></form>"
+        )
     };
-    // A form POST (not an <a target=_blank>, which does nothing inside the Tauri
-    // webview): the engine opens the release page in the default browser from its
-    // own stored URL (so no client-supplied URL is trusted).
     format!(
         "<div style='margin:0 0 16px;padding:12px 14px;background:#ddf4ff;border:1px solid #54aeff;\
-         border-radius:8px;font-size:14px'>{msg} \
-         <form method='post' action='/open-update' style='display:inline'>\
-         <button type='submit' style='background:none;border:0;color:#0969da;cursor:pointer;\
-         font-weight:600;font-size:14px;text-decoration:underline;padding:0'>{link} →</button>\
-         </form></div>"
+         border-radius:8px;font-size:14px'>{msg} {action}</div>"
     )
 }
 
@@ -243,4 +277,29 @@ pub fn overview_html() -> String {
         }
     }
     parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn banner_offers_in_app_update_when_available() {
+        // Inside the app: the primary action runs the in-app updater, and the
+        // release notes link is still there as a secondary.
+        let h = banner_html("v0.1.32", true);
+        assert!(h.contains("/check-update"));
+        assert!(h.contains("Update now") || h.contains("今すぐ更新"));
+        assert!(h.contains("/open-update")); // release notes secondary
+        assert!(h.contains("v0.1.32"));
+    }
+
+    #[test]
+    fn banner_falls_back_to_download_link_without_app() {
+        // Dev CLI (no updater): a single link that opens the Releases page.
+        let h = banner_html("v0.1.32", false);
+        assert!(!h.contains("/check-update"));
+        assert!(h.contains("/open-update"));
+        assert!(h.contains("Download") || h.contains("ダウンロード"));
+    }
 }

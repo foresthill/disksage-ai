@@ -73,6 +73,7 @@ pub(crate) fn handle(req: Request, state: &State) {
         ("/delete", true) => actions::delete(req, state),
         ("/reveal", true) => actions::reveal(req, state),
         ("/open-update", true) => actions::open_update(req, state),
+        ("/check-update", true) => actions::check_update(req, state),
         ("/open-logs", true) => actions::open_logs(req),
         ("/settings", true) => actions::settings_save(req, state),
         ("/breakdown", true) => actions::breakdown(req),

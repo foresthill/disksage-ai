@@ -229,6 +229,23 @@ pub(crate) fn open_update(req: Request, state: &State) {
     empty(req, 204);
 }
 
+/// Run the in-app updater — the same flow as the tray's "Check for Updates…"
+/// (confirm → download → install → restart). The served page can't call Tauri IPC
+/// (different origin), so it POSTs here and the desktop app, which installed the
+/// trigger at startup, drives its own updater. If no trigger is installed (the dev
+/// CLI has no app/updater), fall back to opening the Releases page so the banner
+/// still does something useful. Returns 204 so the page stays put — the app shows
+/// its own dialog over the window.
+pub(crate) fn check_update(req: Request, state: &State) {
+    if !crate::update::trigger() {
+        let url = state.lock().unwrap().update.as_ref().map(|u| u.url.clone());
+        if let Some(u) = url {
+            let _ = crate::reveal::open_url(&u);
+        }
+    }
+    empty(req, 204);
+}
+
 /// Open the AI audit-log folder in the file manager. Fixed, app-owned path
 /// (audit::logs_dir()); created if missing so the window isn't empty-404.
 pub(crate) fn open_logs(req: Request) {

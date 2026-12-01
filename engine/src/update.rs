@@ -10,10 +10,46 @@
 //! the `disksage-engine serve` dev CLI) the check is skipped, since only the app
 //! knows which released version it is.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 /// The project repository the released installers come from.
 const REPO: &str = "foresthill/disksage-ai";
+
+/// A hook the desktop app installs at startup so the served "new version" banner
+/// can start the **in-app updater** (the same flow as the tray's "Check for
+/// Updates…": confirm → download → install → restart) instead of sending the user
+/// to a download page.
+///
+/// Why a hook and not a direct call: the UI is served over HTTP on another origin
+/// (127.0.0.1), so the page can't call Tauri's updater API directly. It POSTs
+/// `/check-update`, and that calls this closure, which lives in the desktop crate
+/// (it holds the `AppHandle`). The dev CLI (`disksage-engine serve`) never installs
+/// it, so [`can_self_update`] is false there and the banner falls back to a link.
+static UPDATE_TRIGGER: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+/// Install the in-app updater trigger. Called once by the desktop app at startup.
+pub fn set_update_trigger(f: impl Fn() + Send + Sync + 'static) {
+    let _ = UPDATE_TRIGGER.set(Box::new(f));
+}
+
+/// Is an in-app updater available (i.e. are we running inside the desktop app)?
+/// The banner uses this to choose an "update now" button over a download link.
+pub fn can_self_update() -> bool {
+    UPDATE_TRIGGER.get().is_some()
+}
+
+/// Fire the in-app updater if one is installed; returns whether it ran. The caller
+/// falls back to opening the Releases page when this is false.
+pub fn trigger() -> bool {
+    match UPDATE_TRIGGER.get() {
+        Some(f) => {
+            f();
+            true
+        }
+        None => false,
+    }
+}
 
 /// A release newer than the one running.
 #[derive(Clone)]
@@ -113,5 +149,21 @@ mod tests {
         assert_eq!(parse("0.1.9-pre"), (0, 1, 9));
         assert_eq!(parse("1.2"), (1, 2, 0));
         assert_eq!(parse("garbage"), (0, 0, 0));
+    }
+
+    #[test]
+    fn trigger_runs_the_installed_hook() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        // Default (nothing installed): no self-update, trigger is a no-op.
+        assert!(!can_self_update());
+        assert!(!trigger());
+        // After install: available, and firing it runs the closure.
+        let ran = Arc::new(AtomicBool::new(false));
+        let r = ran.clone();
+        set_update_trigger(move || r.store(true, Ordering::SeqCst));
+        assert!(can_self_update());
+        assert!(trigger());
+        assert!(ran.load(Ordering::SeqCst));
     }
 }
