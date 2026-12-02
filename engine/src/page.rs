@@ -38,15 +38,28 @@ fn sidebar(active: &str) -> String {
              color:#fff;text-decoration:none;margin:2px 0;font-size:14px;{bg}'>{icon} {label}</a>"
         )
     };
+    // A muted version line pinned to the bottom of the sidebar, so the running
+    // version is visible on every page (Scan/Trend/Reports/Safety/Settings). The
+    // desktop app exports its bundle version via DISKSAGE_VERSION; the dev CLI does
+    // not, so there it's simply omitted (no misleading "0.0.1").
+    let footer = match crate::update::current_version() {
+        Some(v) => format!(
+            "<div style='margin-top:auto;padding-top:14px;color:#8b949e;font-size:12px'>v{}</div>",
+            esc(&v)
+        ),
+        None => String::new(),
+    };
     format!(
         "<nav style='position:fixed;left:0;top:0;bottom:0;width:200px;background:#1f2328;\
-         color:#fff;padding:18px 14px;box-sizing:border-box;z-index:20;overflow:auto'>\
-         <div style='font-weight:700;font-size:17px;margin:2px 0 18px'>🩺 DiskSage</div>{}{}{}{}{}</nav>",
+         color:#fff;padding:18px 14px;box-sizing:border-box;z-index:20;overflow:auto;\
+         display:flex;flex-direction:column'>\
+         <div style='font-weight:700;font-size:17px;margin:2px 0 18px'>🩺 DiskSage</div>{}{}{}{}{}{}</nav>",
         item("/", "🔍", t("Scan", "スキャン"), "scan"),
         item("/trend", "📈", t("Trend", "推移"), "trend"),
         item("/reports", "📁", t("Reports", "レポート"), "reports"),
         item("/safety", "🛡", t("Safety", "安全"), "safety"),
         item("/settings", "⚙️", t("Settings", "設定"), "settings"),
+        footer,
     )
 }
 
