@@ -16,6 +16,8 @@
 use std::time::Duration;
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
+#[cfg(target_os = "macos")]
+use tauri::menu::{PredefinedMenuItem, Submenu};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{Manager, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
@@ -24,7 +26,7 @@ use tauri_plugin_updater::UpdaterExt;
 
 // Reuse the engine's locale helper so the native menu bar / dialogs match the web
 // UI's language (en/ja). Resolved once at startup via `lang::init()`.
-use disksage_engine::lang::t;
+use disksage_engine::lang::{is_ja, t};
 
 const TRAY_ID: &str = "disksage-tray";
 /// Background poll interval. Language changes are picked up every poll (cheap: an
@@ -74,6 +76,61 @@ fn show_main(app: &tauri::AppHandle) {
         let _ = w.show();
         let _ = w.set_focus();
     }
+}
+
+/// A Japanese native menu bar for macOS. The served web UI and the tray already
+/// follow the language setting, but the top menu bar was Tauri's `Menu::default()`
+/// — hardcoded English — so a Japanese user saw an English File/Edit/… bar. This
+/// rebuilds the standard macOS menu with Japanese labels (predefined items keep
+/// their native behaviour and shortcuts; only the text changes). English users are
+/// unaffected — `setup` only uses this when the resolved locale is Japanese, and
+/// otherwise keeps `Menu::default()`. The menu is set once at startup from the
+/// resolved locale, so switching language in Settings needs an app restart to
+/// relabel the native bar (the web UI still updates immediately).
+#[cfg(target_os = "macos")]
+fn japanese_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    use PredefinedMenuItem as P;
+    let app_menu = Submenu::with_items(
+        app,
+        "DiskSage",
+        true,
+        &[
+            &P::about(app, Some("DiskSage について"), None)?,
+            &P::separator(app)?,
+            &P::services(app, Some("サービス"))?,
+            &P::separator(app)?,
+            &P::hide(app, Some("DiskSage を隠す"))?,
+            &P::hide_others(app, Some("ほかを隠す"))?,
+            &P::show_all(app, Some("すべてを表示"))?,
+            &P::separator(app)?,
+            &P::quit(app, Some("DiskSage を終了"))?,
+        ],
+    )?;
+    let edit = Submenu::with_items(
+        app,
+        "編集",
+        true,
+        &[
+            &P::undo(app, Some("取り消す"))?,
+            &P::redo(app, Some("やり直す"))?,
+            &P::separator(app)?,
+            &P::cut(app, Some("カット"))?,
+            &P::copy(app, Some("コピー"))?,
+            &P::paste(app, Some("ペースト"))?,
+            &P::select_all(app, Some("すべてを選択"))?,
+        ],
+    )?;
+    let window = Submenu::with_items(
+        app,
+        "ウィンドウ",
+        true,
+        &[
+            &P::minimize(app, Some("しまう"))?,
+            &P::separator(app)?,
+            &P::close_window(app, Some("ウィンドウを閉じる"))?,
+        ],
+    )?;
+    Menu::with_items(app, &[&app_menu, &edit, &window])
 }
 
 /// Check GitHub for a newer release and, if the user agrees, download + install
@@ -303,7 +360,15 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 app.set_activation_policy(tauri::ActivationPolicy::Regular);
-                if let Ok(menu) = Menu::default(app.handle()) {
+                // Localize the native menu bar when the resolved locale is Japanese;
+                // otherwise keep Tauri's (English) default so English users are
+                // unchanged. Set once at startup — see `japanese_app_menu`.
+                let menu = if is_ja() {
+                    japanese_app_menu(app.handle())
+                } else {
+                    Menu::default(app.handle())
+                };
+                if let Ok(menu) = menu {
                     let _ = app.set_menu(menu);
                 }
             }
