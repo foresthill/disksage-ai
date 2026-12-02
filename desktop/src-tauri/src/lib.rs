@@ -81,12 +81,24 @@ fn show_main(app: &tauri::AppHandle) {
 /// A Japanese native menu bar for macOS. The served web UI and the tray already
 /// follow the language setting, but the top menu bar was Tauri's `Menu::default()`
 /// — hardcoded English — so a Japanese user saw an English File/Edit/… bar. This
+/// Build the native menu bar for the current resolved language: a hand-localized
+/// Japanese menu when the locale is Japanese, else Tauri's English default. Used
+/// both at startup and when a runtime language change rebuilds the bar.
+#[cfg(target_os = "macos")]
+fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    if is_ja() {
+        japanese_app_menu(app)
+    } else {
+        Menu::default(app)
+    }
+}
+
 /// rebuilds the standard macOS menu with Japanese labels (predefined items keep
 /// their native behaviour and shortcuts; only the text changes). English users are
-/// unaffected — `setup` only uses this when the resolved locale is Japanese, and
-/// otherwise keeps `Menu::default()`. The menu is set once at startup from the
-/// resolved locale, so switching language in Settings needs an app restart to
-/// relabel the native bar (the web UI still updates immediately).
+/// unaffected — `build_app_menu` only uses this when the resolved locale is
+/// Japanese, and otherwise keeps `Menu::default()`. The bar is rebuilt both at
+/// startup and on a runtime language change (Settings → language), so switching
+/// language relabels the native bar immediately — no restart (matching the web UI).
 #[cfg(target_os = "macos")]
 fn japanese_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     use PredefinedMenuItem as P;
@@ -362,15 +374,25 @@ pub fn run() {
                 app.set_activation_policy(tauri::ActivationPolicy::Regular);
                 // Localize the native menu bar when the resolved locale is Japanese;
                 // otherwise keep Tauri's (English) default so English users are
-                // unchanged. Set once at startup — see `japanese_app_menu`.
-                let menu = if is_ja() {
-                    japanese_app_menu(app.handle())
-                } else {
-                    Menu::default(app.handle())
-                };
-                if let Ok(menu) = menu {
+                // unchanged. Built here at startup and rebuilt on a language change.
+                if let Ok(menu) = build_app_menu(app.handle()) {
                     let _ = app.set_menu(menu);
                 }
+                // Follow a runtime language change (Settings → language) without a
+                // restart: the engine fires this trigger when the resolved language
+                // flips, and we rebuild the native bar. Menu ops must run on the main
+                // thread (the trigger fires from the engine's request thread), so we
+                // marshal via run_on_main_thread. Mirrors the updater bridge pattern.
+                let mh = app.handle().clone();
+                disksage_engine::lang::set_menu_trigger(move || {
+                    let h = mh.clone();
+                    let h2 = h.clone();
+                    let _ = h.run_on_main_thread(move || {
+                        if let Ok(menu) = build_app_menu(&h2) {
+                            let _ = h2.set_menu(menu);
+                        }
+                    });
+                });
             }
 
             if let Err(e) = setup_tray(app) {
