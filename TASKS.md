@@ -1,0 +1,73 @@
+# TASKS — DiskSage TODO トラッカー
+
+> 作業の区切りで見返すための軽量 TODO リスト。詳細な実装履歴・設計背景は `CLAUDE.md` を正とする。
+> ここには「まだ終わっていないこと」と「次にやる候補」だけを置く。完了したら消すか、CLAUDE.md の「現在のステータス」に移す。
+>
+> 記号: ⬜ 未着手 / 🔶 進行中 / 🧪 実機確認待ち（コードは入ったが未検証）
+
+最終更新: 2026-12-02（v0.1.36 リリース時）
+
+---
+
+## 🧪 実機確認待ち（毎リリースで残る“未検証”項目）
+
+コードは入っていて部品レベル（署名・latest.json・endpoint 200・compile）は検証済みだが、
+実機の実挙動が未確認のもの。基本は森岡さんの手元でしか確認できない。
+
+- 🧪 **旧→新の実自動更新往復**（トレイ「Check for Updates…」）
+  - v0.1.33 → 最新（v0.1.36）で、DL→インストール→再起動までの実往復を実機確認する。
+  - これが通れば以降のリリースの自動更新は同じ経路なので安心材料になる。
+- 🧪 **日本語ネイティブメニューの画面目視**（#175 / v0.1.36 同梱）
+  - 上の自動更新で v0.1.36 に上がると、画面上部の `DiskSage / 編集 / ウィンドウ` が日本語になるはず。
+  - 自動更新テストと同時に目視確認できる（＝別インスタンスを立てて :8765 と衝突させずに済む）。
+- 🧪 **Windows 管理者起動でのフルドライブスキャン実ランタイム**（#128）
+  - `$MFT` 読み取りは管理者権限が要る。ci.yml の engine-windows はコンパイル検証のみ。
+  - 実際に C: 全体をスキャンして結果が出るかは Windows 実機（森岡さん）で要確認。
+
+---
+
+## ⬜ 次の任意タスク（機能バックログ）
+
+CLAUDE.md の各所に散っている「次（任意）」をここに集約。優先度は未確定。
+
+### パターン / 検出
+- ⬜ Windows 固有パスの拡充（quick スキャン）: `%LOCALAPPDATA%\Temp`、ブラウザキャッシュ、
+  `%LOCALAPPDATA%\Microsoft\Windows\INetCache` 等。**公式パス確認後に** builtin.json へ追記。
+- ⬜ yarn berry のグローバルキャッシュパターン。
+- ⬜ Windows フルドライブスキャン Phase B/C（MFT 全ファイルに既存パターン適用 / USN journal で「最近増えたもの」）。
+
+### AI / MCP
+- ⬜ Ollama の OpenAI 互換経路（`/v1/chat/completions`）。現状は native `/api/chat` のみ。
+- ⬜ MCP: `structuredContent` + `outputSchema` 対応、デスクトップアプリから MCP サーバを起動するメニュー。
+- 🧪 MCP: 実クライアント（Claude Desktop / Code）への登録→ツール呼び出しの往復（stdio プロトコルは実測済、client 登録は未検証）。
+
+### 配布 / エコシステム
+- ⬜ Homebrew tap 対応。
+- ⬜ Windows コード署名（SmartScreen 対策・Apple とは別トラック）。
+- ⬜ 外付けドライブへの退避ウィザード（メディア退避の実行支援）。
+
+### 診断機能
+- ⬜ `snapshots` 診断機能（APFS/TM スナップショットの一覧・容量・安全な制御案内）。
+  背景は memory `snapshot-consulting` 参照。
+
+---
+
+## ⬜ 中長期（Phase 3+）
+
+- ⬜ Tauri ネイティブ UI（案B / v0.4）— 現状は engine の serve UI をネイティブ窓で表示（案A）。
+- ⬜ Linux trash の前提整理（gio / trash-cli）と実機ランタイム確認。
+- ⬜ Sudden Growth Detector（急増検知）。
+- ⬜ パターンライブラリのコミュニティ化（L1 recipe の PR 受け入れ態勢）。
+- ⬜ Pro 版（マネージド API・複数端末・分析ダッシュボード）。
+
+---
+
+## リリース手順メモ（毎回この順）
+
+1. feature ブランチで bump（`tauri.conf.json` / `Cargo.toml` / `Cargo.lock`）→ PR → マージ
+2. タグ push → desktop.yml が3OSビルド（署名・公証済み）→ draft Release に14成果物＋`latest.json`
+3. publish は **ユーザー操作が基本**（`gh release edit vX.Y.Z --draft=false --latest`）
+4. 公開確認（isDraft=false / API latest=該当タグ / updater endpoint HTTP 200）
+5. **CLAUDE.md に GA 追記 + この TASKS.md 更新**（feature PR で。main 直 push 禁止）
+
+詳細は `CLAUDE.md` の「リリース手順（標準ステップ）」を正とする。
