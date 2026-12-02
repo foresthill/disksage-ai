@@ -10,6 +10,7 @@
 //! id-keyed multi-locale catalog, so adding a third language is a larger step.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 
 /// The resolved language. An atomic (not a `OnceLock`) so a language change in
 /// the settings UI takes effect immediately, without restarting the server —
@@ -56,9 +57,34 @@ pub fn init() {
 }
 
 /// Re-resolve after a settings change so the new choice applies to the very next
-/// request (no restart needed).
+/// request (no restart needed). If the language actually flipped, fire the menu
+/// trigger so the desktop app can rebuild its native menu bar to match — the web
+/// UI follows immediately, and this makes the native menu follow too (previously
+/// it was fixed until restart).
 pub fn refresh() {
+    let before = JA.load(Ordering::Relaxed);
     init();
+    if JA.load(Ordering::Relaxed) != before {
+        notify_menu();
+    }
+}
+
+/// A callback invoked when the resolved language *changes* at runtime (via
+/// `refresh`). The desktop app registers one that rebuilds the native macOS menu
+/// bar in the new language without a restart; the dev CLI never sets it, so the
+/// notify is a no-op there. Set once (first caller wins).
+type MenuTrigger = Box<dyn Fn() + Send + Sync>;
+static MENU_TRIGGER: OnceLock<MenuTrigger> = OnceLock::new();
+
+/// Register the language-change callback (see `MENU_TRIGGER`).
+pub fn set_menu_trigger<F: Fn() + Send + Sync + 'static>(f: F) {
+    let _ = MENU_TRIGGER.set(Box::new(f));
+}
+
+fn notify_menu() {
+    if let Some(f) = MENU_TRIGGER.get() {
+        f();
+    }
 }
 
 pub fn is_ja() -> bool {
