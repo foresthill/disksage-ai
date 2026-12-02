@@ -589,7 +589,7 @@ pub fn settings_html(saved: bool) -> String {
          padding:9px 18px;font-size:14px;cursor:pointer'>{save}</button></form>\
          {trend}{provider}{ai}{ollama}{audit}{update}{startup}\
          <h3 style='font-size:15px;margin:24px 0 6px'>{about}</h3>\
-         <div style='color:#57606a;font-size:13px;line-height:1.7'>{data_l} <code>{}</code><br>{never}</div>",
+         <div style='color:#57606a;font-size:13px;line-height:1.7'>{version}{data_l} <code>{}</code><br>{never}</div>",
         opt("", t("Auto (system)", "自動（システム）")),
         opt("ja", "日本語"),
         opt("en", "English"),
@@ -609,6 +609,15 @@ pub fn settings_html(saved: bool) -> String {
         ),
         save = t("Save", "保存"),
         about = t("About", "情報"),
+        // The running version, when the desktop app has exported it (dev CLI omits it).
+        version = match crate::update::current_version() {
+            Some(v) => format!(
+                "{} <code>v{}</code><br>",
+                t("Version:", "バージョン:"),
+                esc(&v)
+            ),
+            None => String::new(),
+        },
         data_l = t("Data:", "データ:"),
         never = t(
             "DiskSage never deletes anything automatically.",
