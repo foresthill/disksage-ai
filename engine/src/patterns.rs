@@ -37,6 +37,28 @@ struct PatternJson {
     /// it parse exactly as before.
     #[serde(default)]
     recipe: Option<RecipeJson>,
+    /// Optional "why keep this" guide — the don't-touch counterpart of `recipe`,
+    /// for `info`/keep findings (Claude VM, Photos library, …). It explains what
+    /// the item is and what breaks if you delete it, instead of how to reclaim it.
+    /// A pattern carries at most one of `recipe` / `keep_guide`. Backward-compatible.
+    #[serde(default)]
+    keep_guide: Option<KeepGuideJson>,
+}
+
+/// The on-disk shape of a pattern's "why keep this" guide. Bilingual text fields
+/// mirror `label_en`/`label_ja`; `source` is a language-neutral URL to cite.
+#[derive(Deserialize, Clone)]
+struct KeepGuideJson {
+    #[serde(default)]
+    why_keep_en: String,
+    #[serde(default)]
+    why_keep_ja: String,
+    #[serde(default)]
+    risk_en: Option<String>,
+    #[serde(default)]
+    risk_ja: Option<String>,
+    #[serde(default)]
+    source: Option<String>,
 }
 
 /// The on-disk shape of a pattern's deletion recipe. Text fields are bilingual
@@ -70,6 +92,18 @@ pub struct Recipe {
     pub source: Option<String>,
 }
 
+/// A pattern's "why keep this" guide, resolved to the active language — the
+/// don't-touch counterpart of `Recipe` for `info`/keep findings. No reclaim
+/// command by design: the point is that DiskSage leaves the item alone.
+#[derive(Clone)]
+pub struct KeepGuide {
+    /// What the item is and why it should be left in place.
+    pub why_keep: String,
+    /// What breaks if you delete it by hand.
+    pub risk: Option<String>,
+    pub source: Option<String>,
+}
+
 /// Where a pattern came from — its provenance (§8.1). `BuiltIn` patterns ship in
 /// the bundled `builtin.json` (reviewed in the repo); `Community` ones are loaded
 /// from `$DISKSAGE_HOME/patterns.json`, added by the user or the community library.
@@ -93,6 +127,7 @@ pub struct Pattern {
     action_en: String,
     action_ja: String,
     recipe: Option<RecipeJson>,
+    keep_guide: Option<KeepGuideJson>,
 }
 
 impl Pattern {
@@ -133,6 +168,21 @@ impl Pattern {
             source: r.source.clone(),
         })
     }
+    /// The "why keep this" guide resolved to the active language, if present.
+    pub fn keep_guide(&self) -> Option<KeepGuide> {
+        let g = self.keep_guide.as_ref()?;
+        let why_keep = if is_ja() {
+            &g.why_keep_ja
+        } else {
+            &g.why_keep_en
+        };
+        let risk = if is_ja() { &g.risk_ja } else { &g.risk_en };
+        Some(KeepGuide {
+            why_keep: why_keep.clone(),
+            risk: risk.clone(),
+            source: g.source.clone(),
+        })
+    }
 }
 
 /// The recipe for a pattern id, if any — the lookup findings rendering uses so the
@@ -140,6 +190,15 @@ impl Pattern {
 /// Bespoke code-only patterns (iphone_backup, snapshots, …) simply have none.
 pub fn recipe_for(id: &str) -> Option<Recipe> {
     all().iter().find(|p| p.id == id).and_then(|p| p.recipe())
+}
+
+/// The "why keep this" guide for a pattern id, if any — the lookup findings
+/// rendering uses for `info`/keep patterns, mirroring `recipe_for`.
+pub fn keep_guide_for(id: &str) -> Option<KeepGuide> {
+    all()
+        .iter()
+        .find(|p| p.id == id)
+        .and_then(|p| p.keep_guide())
 }
 
 /// The human label for a pattern id in the active language, if it's a library
@@ -196,6 +255,7 @@ fn compile(j: PatternJson, origin: Origin) -> Pattern {
         action_en: j.action_en,
         action_ja: j.action_ja,
         recipe: j.recipe,
+        keep_guide: j.keep_guide,
     }
 }
 
@@ -282,6 +342,33 @@ mod tests {
         let list = parse(BUILTIN, Origin::BuiltIn);
         let ollama = list.iter().find(|p| p.id == "ollama_models").unwrap();
         assert!(ollama.recipe().is_none());
+    }
+
+    #[test]
+    fn keep_guides_parse_and_resolve_when_present() {
+        // claude_vm is a don't-touch (info) pattern: it carries a keep_guide, not
+        // a recipe, and cites the known-bug issue as its source.
+        let list = parse(BUILTIN, Origin::BuiltIn);
+        let vm = list.iter().find(|p| p.id == "claude_vm").unwrap();
+        assert!(
+            vm.recipe().is_none(),
+            "a keep item must not be a delete recipe"
+        );
+        let g = vm.keep_guide().expect("claude_vm has a keep_guide");
+        assert!(!g.why_keep.is_empty());
+        assert!(g.risk.is_some(), "deleting it by hand has a stated risk");
+        assert!(
+            g.source.as_deref().unwrap().contains("65577"),
+            "cites the known-bug issue"
+        );
+    }
+
+    #[test]
+    fn patterns_without_a_keep_guide_return_none() {
+        // A delete-recipe pattern (npm_cache) carries no keep_guide.
+        let list = parse(BUILTIN, Origin::BuiltIn);
+        let npm = list.iter().find(|p| p.id == "npm_cache").unwrap();
+        assert!(npm.keep_guide().is_none());
     }
 
     #[test]
