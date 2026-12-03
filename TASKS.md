@@ -46,6 +46,16 @@ CLAUDE.md の各所に散っている「次（任意）」をここに集約。�
 - ⬜ MCP: `structuredContent` + `outputSchema` 対応、デスクトップアプリから MCP サーバを起動するメニュー。
 - 🧪 MCP: 実クライアント（Claude Desktop / Code）への登録→ツール呼び出しの往復（stdio プロトコルは実測済、client 登録は未検証）。
 
+### ナレッジレイヤー（knowledge・Dify 的な「knowledge 付属」構想）
+- ✅ **L1「なぜ残すべきか」ガイド（描画）** — info/消すな系 finding に `📘 なぜ残すべきか`（why_keep/risk/source）を表示。
+  `recipe`（削除ガイド）の don't-touch 版。claude_vm(#65577)・photos_library に同梱。
+- ⬜ **Phase 2：keep_guide を AI プロンプトへ同梱** — recipe の #152 と同型。判定/チャットに
+  provenance 付きで渡し、`/ai-preview` にも表示（「UIで見える＝送る」不変条件を維持）。
+- ⬜ **Dify 的な「knowledge 付属」** — パターン/finding に知識ベース（集合知 L1 + 個人 L2 + 出典）を
+  アタッチし、AI 判定の文脈として RAG 的に渡す構想。既存の recipe / keep_guide / notes / keep が土台。
+  中間設計（自動生成＋人手レビュー）は避け、pull 型・キュレーション PR 型で段階実装する。
+  背景は memory `knowledge-layers-vision` / `claude-vm-storage`。
+
 ### 配布 / エコシステム
 - ⬜ Homebrew tap 対応。
 - ⬜ Windows コード署名（SmartScreen 対策・Apple とは別トラック）。

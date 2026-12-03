@@ -119,7 +119,13 @@
     "label_en": "Photos library",
     "label_ja": "写真ライブラリ",
     "action_en": "Your photos and videos — irreplaceable. Do NOT delete. To free space, turn on iCloud Photos 'Optimize Mac Storage', or move the library to an external drive.",
-    "action_ja": "写真・動画＝二度と戻せません。削除しないでください。空けるなら iCloud 写真の「Macストレージを最適化」か、ライブラリを外付けへ移動を。"
+    "action_ja": "写真・動画＝二度と戻せません。削除しないでください。空けるなら iCloud 写真の「Macストレージを最適化」か、ライブラリを外付けへ移動を。",
+    "keep_guide": {
+      "why_keep_en": "This is your own photos and videos, not a cache — it can't be regenerated. DiskSage never deletes personal media; it only flags the size.",
+      "why_keep_ja": "これはキャッシュではなくあなた自身の写真・動画で、再生成できません。DiskSage が個人のメディアを削除することはなく、サイズを知らせるだけです。",
+      "risk_en": "Deleting it loses irreplaceable photos for good. To free space safely, turn on iCloud Photos 'Optimize Mac Storage' or move the library to an external drive — don't delete it.",
+      "risk_ja": "削除すると二度と戻せない写真を失います。安全に空けるなら iCloud 写真の「Macストレージを最適化」か、ライブラリを外付けへ移動を — 削除はしないこと。"
+    }
   },
   {
     "id": "apple_mail",
@@ -149,7 +155,14 @@
     "label_en": "Claude Code / Desktop workspace VM",
     "label_ja": "Claude Code / Desktop のワークスペース VM",
     "action_en": "Claude's VM disk. Known to grow unbounded and not auto-reclaimed (known bug: anthropics/claude-code#65577); there is no official cleanup. DiskSage won't touch it. An unofficial community workaround exists — see the issue, and use it only at your own risk.",
-    "action_ja": "Claude の VM ディスク。無制限に育ち自動回収されない既知バグ（anthropics/claude-code#65577）。公式の整理機能は無い。DiskSage は触りません。非公式のコミュニティ回避策は Issue を参照（自己責任で）。"
+    "action_ja": "Claude の VM ディスク。無制限に育ち自動回収されない既知バグ（anthropics/claude-code#65577）。公式の整理機能は無い。DiskSage は触りません。非公式のコミュニティ回避策は Issue を参照（自己責任で）。",
+    "keep_guide": {
+      "why_keep_en": "This is the Claude Code / Desktop workspace VM (its rootfs image plus session data). It's a known bug that it grows and isn't auto-reclaimed (anthropics/claude-code#65577), and there is no official cleanup — so DiskSage leaves it alone rather than guessing.",
+      "why_keep_ja": "これは Claude Code / Desktop のワークスペース VM（rootfs イメージ＋セッションデータ）です。無制限に育ち自動回収されない既知バグ（anthropics/claude-code#65577）で、公式の整理機能も無いため、DiskSage は憶測で触らず残します。",
+      "risk_en": "Deleting these files by hand resets your Claude workspaces (session data is lost). Any reclaim is an unofficial community workaround — at your own risk.",
+      "risk_ja": "これらを手動で削除すると Claude のワークスペースがリセットされます（セッションデータが失われます）。回収は非公式のコミュニティ回避策のみ＝自己責任で。",
+      "source": "https://github.com/anthropics/claude-code/issues/65577"
+    }
   },
   {
     "id": "android_sdk",

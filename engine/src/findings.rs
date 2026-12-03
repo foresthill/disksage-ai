@@ -115,6 +115,53 @@ fn recipe_html(id: &str) -> String {
     )
 }
 
+/// The pattern's "why keep this" guide (Layer-1 knowledge) for `info`/keep
+/// findings — the don't-touch counterpart of `recipe_html`. It explains what the
+/// item is and what breaks if you delete it, with a cited source, so the card
+/// carries the *reason* to leave it alone, not just a one-line action. Rendered
+/// under its own "📘 Why keep this" header (never "Deletion guide"), so an
+/// info/keep item is never mistaken for something safe to delete. A pattern has
+/// at most one of recipe / keep_guide, so only one of these ever renders.
+fn keep_guide_html(id: &str) -> String {
+    let g = match crate::patterns::keep_guide_for(id) {
+        Some(g) => g,
+        None => return String::new(),
+    };
+    let mut parts = String::new();
+    if !g.why_keep.is_empty() {
+        parts.push_str(&format!(
+            "<div>{} {}</div>",
+            t("🛡 Keep it because:", "🛡 残す理由:"),
+            esc(&g.why_keep)
+        ));
+    }
+    if let Some(risk) = &g.risk {
+        parts.push_str(&format!(
+            "<div style='margin-top:3px'>{} {}</div>",
+            t("⚠️ If you delete it:", "⚠️ 削除すると:"),
+            esc(risk)
+        ));
+    }
+    if let Some(src) = &g.source {
+        // External URL shown as text, not an <a>: in the Tauri webview a plain
+        // anchor would navigate the UI away. The user can read/copy the source.
+        parts.push_str(&format!(
+            "<div style='margin-top:3px;color:#8c959f;overflow-wrap:anywhere'>{} {}</div>",
+            t("📄 Source:", "📄 出典:"),
+            esc(src)
+        ));
+    }
+    if parts.is_empty() {
+        return String::new();
+    }
+    format!(
+        "<details style='margin-top:6px;font-size:12px;color:#57606a'>\
+         <summary style='cursor:pointer;color:#0969da'>{}</summary>\
+         <div style='margin-top:5px;line-height:1.5;padding-left:2px'>{parts}</div></details>",
+        t("📘 Why keep this", "📘 なぜ残すべきか"),
+    )
+}
+
 /// The AI badge for one finding, if a judgment exists for it.
 fn ai_badge(judgment: Option<&Judgment>) -> String {
     match judgment {
@@ -209,13 +256,14 @@ pub fn findings_html(findings: &[Finding], ai: Option<&[Judgment]>) -> String {
              border-radius:10px'>{}</span>{}</div>\
              <div style='margin-top:6px'>{}</div>\
              {}\
-             <div style='font-size:13px;margin-top:4px'>💡 {}</div>{}{}{}{}{}</div>",
+             <div style='font-size:13px;margin-top:4px'>💡 {}</div>{}{}{}{}{}{}</div>",
             esc(&f.severity.to_uppercase()),
             crate::provenance::detection_badge(f.id),
             esc(&f.description),
             path_cell(&f.path),
             esc(&f.action),
             recipe_html(f.id),
+            keep_guide_html(f.id),
             drill,
             ai_badge(ai_by_index.get(&idx).copied()),
             crate::keep::card_html(&keeps, f.id),
@@ -253,5 +301,31 @@ pub fn findings_html(findings: &[Finding], ai: Option<&[Judgment]>) -> String {
         )
     } else {
         format!("{CARDS_STYLE}<div class='ds-cards'>{out}</div>")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keep_guide_renders_for_a_dont_touch_pattern() {
+        // claude_vm is an info/keep pattern: it must render the "why keep this"
+        // guide (with its cited source) and NEVER the "deletion guide" header,
+        // so a don't-touch item is never shown as safe to delete.
+        let html = keep_guide_html("claude_vm");
+        assert!(html.contains("Why keep this"), "keep-guide header missing");
+        assert!(html.contains("65577"), "cited source missing");
+        assert!(html.contains("If you delete it"), "risk line missing");
+        assert!(
+            !html.contains("Deletion guide"),
+            "a keep item must not render the deletion-guide header"
+        );
+    }
+
+    #[test]
+    fn delete_recipe_patterns_have_no_keep_guide() {
+        // npm_cache is a safe-to-delete recipe pattern, so no keep guide renders.
+        assert!(keep_guide_html("npm_cache").is_empty());
     }
 }
