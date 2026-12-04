@@ -15,6 +15,7 @@ use crate::lang::t;
 use crate::reports;
 use crate::settings;
 use crate::state::State;
+use crate::triage;
 use crate::util::percent_decode;
 
 /// HTML content-type header.
@@ -77,11 +78,13 @@ pub(crate) fn handle(req: Request, state: &State) {
         ("/open-logs", true) => actions::open_logs(req),
         ("/settings", true) => actions::settings_save(req, state),
         ("/breakdown", true) => actions::breakdown(req, state),
+        ("/triage", true) => actions::triage(req, state),
         ("/note", true) => actions::note(req),
         ("/keep", true) => actions::keep(req),
         // GET (or any-method) read routes.
         ("/report", _) => report_page(req, &url),
         ("/breakdown", _) => breakdown_page(req, &url, state),
+        ("/triage", _) => triage_page(req, &url, state),
         ("/note", _) => note_page(req, &url),
         ("/keep", _) => keep_page(req, &url),
         ("/ollama-models", _) => ollama_models(req, &url),
@@ -239,6 +242,44 @@ fn breakdown_page(req: Request, url: &str, state: &State) {
     let (body, refresh) = match cached {
         Some(items) => (breakdown::ready_page(kind, &items), false),
         None => (breakdown::loading_page(kind), true),
+    };
+    html(
+        req,
+        crate::page::shell("scan", t("Scan", "スキャン"), &body, refresh),
+    );
+}
+
+/// Deterministic folder triage (e.g. ~/Downloads): same background-compute shape as
+/// the drill-down — sizing each child is a slow `du`, so the GET returns instantly
+/// (the ready picker if cached, else a loading page that auto-refreshes until the
+/// background compute lands). The POST side lives in `actions::triage`.
+fn triage_page(req: Request, url: &str, state: &State) {
+    let target = match reports::query_param(url, "target").and_then(triage::Target::parse) {
+        Some(x) => x,
+        None => return not_found(req, "not found"),
+    };
+    let cached: Option<Vec<triage::Item>> = {
+        let mut s = state.lock().unwrap();
+        match &s.triage {
+            Some((x, items)) if *x == target => Some(items.clone()),
+            _ => {
+                if s.triage_running != Some(target) {
+                    s.triage_running = Some(target);
+                    let st = state.clone();
+                    std::thread::spawn(move || {
+                        let items = triage::items(target);
+                        let mut s = st.lock().unwrap();
+                        s.triage = Some((target, items));
+                        s.triage_running = None;
+                    });
+                }
+                None
+            }
+        }
+    };
+    let (body, refresh) = match cached {
+        Some(items) => (triage::ready_page(target, &items), false),
+        None => (triage::loading_page(target), true),
     };
     html(
         req,

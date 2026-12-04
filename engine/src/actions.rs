@@ -279,6 +279,18 @@ pub(crate) fn breakdown(mut req: Request, state: &State) {
     redirect(req, &loc);
 }
 
+/// Folder-triage POST: trash the selected items (validated structurally inside
+/// `triage::handle_post` — direct child of the target folder AND a reclaimable
+/// hint — never trusting the posted path). Drop the cache so the redirect's GET
+/// recomputes fresh sizes in the background.
+pub(crate) fn triage(mut req: Request, state: &State) {
+    let mut body = String::new();
+    let _ = req.as_reader().read_to_string(&mut body);
+    let loc = crate::triage::handle_post(&body);
+    state.lock().unwrap().triage = None;
+    redirect(req, &loc);
+}
+
 /// Save / clear a per-finding note. Plain data keyed by the path string: notes
 /// never touch the filesystem (so, unlike /delete and /reveal, no whitelist is
 /// needed) and are not sent to the AI here — storage only.

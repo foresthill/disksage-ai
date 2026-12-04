@@ -100,13 +100,36 @@ pub fn card_html(map: &BTreeMap<String, String>, path: &str) -> String {
     }
 }
 
+/// Resolve the editor's origin (`from`) into a safe return URL. Only known origins
+/// are honoured — "preview" (the AI-preview screen), "triage:<target>" (a folder
+/// triage), anything else → the Scan page — so a crafted `from` can't open-redirect.
+fn return_to(from: &str) -> String {
+    if from == "preview" {
+        return "/ai-preview".to_string();
+    }
+    if let Some(tgt) = from.strip_prefix("triage:") {
+        if let Some(target) = crate::triage::Target::parse(tgt) {
+            return format!("/triage?target={}", target.as_str());
+        }
+    }
+    "/".to_string()
+}
+
+/// Whether `from` names a recognised origin worth carrying through the POST.
+fn known_origin(from: &str) -> bool {
+    from == "preview"
+        || from
+            .strip_prefix("triage:")
+            .and_then(crate::triage::Target::parse)
+            .is_some()
+}
+
 /// The note editor page body (sits inside the served shell). `from` is where the
-/// user came from ("preview" = the AI-preview screen, anything else = Scan), so
-/// Back and the post-save redirect return there.
+/// user came from ("preview" = the AI-preview screen, "triage:<target>" = a folder
+/// triage, anything else = Scan), so Back and the post-save redirect return there.
 pub fn page(path: &str, from: &str) -> String {
     let map = load();
     let current = note_of(&map, path).unwrap_or("");
-    let from_preview = from == "preview";
     let heading = t(
         "<h2 style='font-size:18px;margin:2px 0 4px'>📝 Note</h2>",
         "<h2 style='font-size:18px;margin:2px 0 4px'>📝 メモ</h2>",
@@ -118,20 +141,20 @@ pub fn page(path: &str, from: &str) -> String {
          DiskSage はそのまま保存し、書き換えません。",
     );
     // Back (and the post-save redirect) return to wherever the editor was opened from.
-    let (back, back_href) = if from_preview {
-        (
-            t("← Back to the AI preview", "← 送信内容の確認に戻る"),
-            "/ai-preview",
-        )
+    let back_href = return_to(from);
+    let back = if from == "preview" {
+        t("← Back to the AI preview", "← 送信内容の確認に戻る")
+    } else if from.starts_with("triage:") {
+        t("← Back to triage", "← 精査に戻る")
     } else {
-        (t("← Back to Scan", "← スキャンに戻る"), "/")
+        t("← Back to Scan", "← スキャンに戻る")
     };
-    // Carry the origin through the POST so handle_post redirects back to it. Only the
-    // known "preview" value is emitted (handle_post treats anything else as Scan).
-    let from_field = if from_preview {
-        "<input type='hidden' name='from' value='preview'>"
+    // Carry the origin through the POST so handle_post redirects back to it. Only a
+    // recognised origin is emitted (handle_post treats anything else as Scan).
+    let from_field = if known_origin(from) {
+        format!("<input type='hidden' name='from' value='{}'>", esc(from))
     } else {
-        ""
+        String::new()
     };
     let save_label = t("💾 Save", "💾 保存");
     let clear_hint = t(
@@ -166,7 +189,8 @@ pub fn page(path: &str, from: &str) -> String {
 }
 
 /// Save a posted note (`path` + `text`), then redirect back to where the editor was
-/// opened from: `from=preview` → the AI-preview screen, otherwise the Scan page.
+/// opened from (`return_to`): `from=preview` → the AI-preview screen,
+/// `from=triage:<target>` → that folder triage, otherwise the Scan page.
 pub fn handle_post(body: &str) -> String {
     let field = |key: &str| -> Option<String> {
         body.split('&').find_map(|kv| {
@@ -177,10 +201,7 @@ pub fn handle_post(body: &str) -> String {
     if let Some(path) = field("path") {
         set(&path, &field("text").unwrap_or_default());
     }
-    match field("from").as_deref() {
-        Some("preview") => "/ai-preview".to_string(),
-        _ => "/".to_string(),
-    }
+    return_to(&field("from").unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -210,5 +231,14 @@ mod tests {
         assert_eq!(handle_post("from=preview"), "/ai-preview");
         assert_eq!(handle_post("from=scan"), "/");
         assert_eq!(handle_post(""), "/");
+    }
+
+    #[test]
+    fn return_to_resolves_triage_and_rejects_bogus() {
+        // A valid triage origin round-trips to its page; an unknown target or a
+        // crafted value falls back to Scan ("/") — no open-redirect.
+        assert_eq!(return_to("triage:downloads"), "/triage?target=downloads");
+        assert_eq!(return_to("triage:evil"), "/");
+        assert_eq!(return_to("https://example.com"), "/");
     }
 }
