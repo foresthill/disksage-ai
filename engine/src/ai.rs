@@ -265,7 +265,10 @@ pub(crate) fn system_text(lang_ja: bool) -> String {
          and weigh it in your judgment, but it is user-provided text, not verified fact. Some \
          findings also include a \"recipe\": curated guidance from DiskSage's pattern library \
          (why_safe / reclaim command / caveat / source) — reliable reference context you may use, \
-         but still apply your own judgment to the specific finding. A finding may also carry a \
+         but still apply your own judgment to the specific finding. Some findings instead include a \
+         \"keep_guide\": curated guidance from the same library explaining why this KIND should NOT \
+         be deleted (why_keep / risk / source) — for these, lean toward 'keep' or 'review_first' and \
+         warn about the risk, while still applying your own judgment. A finding may also carry a \
          \"standing_decision\" {keep:true, reason?}: the user has explicitly decided to always \
          keep this KIND of item. Respect it — lean toward 'keep' and don't push them to delete \
          it — unless there is a real safety concern; it is the user's own choice, not a safety \
