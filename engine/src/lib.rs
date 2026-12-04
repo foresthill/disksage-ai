@@ -49,6 +49,7 @@ pub mod trash;
 pub mod trend;
 mod trend_chart;
 pub mod triage;
+pub mod triage_page;
 pub mod update;
 pub mod util;
 pub mod walk;

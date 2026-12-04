@@ -16,13 +16,13 @@
 //! one-click delete. Every deletion is validated structurally on the POST side, so
 //! a crafted path can neither escape the target folder nor trash a keep/review item.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::lang::t;
-use crate::notes;
+use crate::scan::Finding;
 use crate::trash;
-use crate::util::{esc, home_dir, human, percent_decode, percent_encode};
+use crate::util::{home_dir, percent_decode};
 use crate::walk::{dir_size, file_size};
 
 /// Which folder we are triaging. Only safe, well-known user folders — never an
@@ -56,7 +56,7 @@ impl Target {
             Target::Downloads => home_dir().map(|h| h.join("Downloads")),
         }
     }
-    fn label(&self) -> &'static str {
+    pub fn label(&self) -> &'static str {
         match self {
             Target::Downloads => "~/Downloads",
         }
@@ -80,7 +80,7 @@ pub enum Hint {
 
 impl Hint {
     /// (label, colour) for the chip.
-    fn chip(&self) -> (&'static str, &'static str) {
+    pub fn chip(&self) -> (&'static str, &'static str) {
         match self {
             Hint::Keep => (
                 t("keep · archive to external", "保全 · 外付けへ退避"),
@@ -93,8 +93,18 @@ impl Hint {
     }
     /// Whether a one-click "move to Trash" checkbox is offered for this hint.
     /// Only the clearly-reclaimable hints — never irreplaceable or unreviewed data.
-    fn deletable(&self) -> bool {
+    pub fn deletable(&self) -> bool {
         matches!(self, Hint::Duplicate | Hint::Redownloadable)
+    }
+    /// A short, non-personal key for this hint — sent to the AI as the
+    /// deterministic heuristic it should refine (never a filename).
+    pub fn as_key(&self) -> &'static str {
+        match self {
+            Hint::Keep => "keep",
+            Hint::Duplicate => "duplicate",
+            Hint::Redownloadable => "redownloadable",
+            Hint::Review => "review",
+        }
     }
 }
 
@@ -312,162 +322,79 @@ pub fn handle_post(body: &str) -> String {
     format!("/triage?target={}", target.as_str())
 }
 
-/// Heading + intro + back link, shared by the loading and ready pages.
-fn header(target: Target) -> String {
-    let heading = t(
-        "<h2 style='font-size:18px;margin:2px 0 4px'>🔎 Triage — ",
-        "<h2 style='font-size:18px;margin:2px 0 4px'>🔎 精査 — ",
-    );
-    let intro = t(
-        "Your files, with a quick hint per item. Media, recordings and creative files \
-         are irreplaceable — archive them to an external drive rather than delete. \
-         One-click Trash is offered only for duplicates and re-downloadable items.",
-        "あなたのファイルに、項目ごとの目安を付けました。メディア・録音・制作物は二度と戻せません \
-         — 削除せず外付けへ退避を。ワンクリック削除は重複・再取得可のものだけに出します。",
-    );
-    let back = t("← Back to Scan", "← スキャンに戻る");
-    format!(
-        "{heading}{}</h2>\
-         <div style='color:#57606a;font-size:13px;margin-bottom:6px'>{intro}</div>\
-         <div style='margin-bottom:14px'><a href='/' class='dsbusy'>{back}</a></div>",
-        target.label(),
-    )
+/// Build the AI payload for the triage items as synthetic `Finding`s, so the whole
+/// existing AI pipeline (masking via `ai_preview::finding_items`, `/ai-preview`,
+/// every backend, audit logging) is reused unchanged. PRIVACY: each synthetic
+/// finding's `path` is the real item path — but `finding_items` masks it, and the
+/// leaf (the filename) is a user-specific component, so it becomes `<dirN>` and the
+/// real filename is NEVER sent. What the AI actually receives is metadata only: the
+/// extension (non-personal), the size, the deterministic hint (`heuristic_severity`),
+/// a type/ext/hint `description`, and the user's own note (pulled by path, masked).
+/// Items keep their order so judgments line up with the rendered rows by index.
+pub fn synthetic_findings(items: &[Item], lang_ja: bool) -> Vec<Finding> {
+    items
+        .iter()
+        .map(|it| {
+            let ext = if it.is_dir {
+                String::new()
+            } else {
+                ext_of(&it.name)
+            };
+            Finding {
+                id: "triage_item",
+                path: it.path.to_string_lossy().into_owned(),
+                size: it.size,
+                severity: it.hint.as_key(),
+                description: hint_desc(it.hint, &ext, it.is_dir, lang_ja),
+                action: String::new(),
+            }
+        })
+        .collect()
 }
 
-/// The "computing…" page: sizing each child (a `du` per folder) is slow, so this is
-/// shown instantly while the work runs on a background thread; the shell auto-
-/// refreshes and swaps in [`ready_page`] once the sizes land.
-pub fn loading_page(target: Target) -> String {
-    let msg = t("Measuring each item's size…", "各項目のサイズを計測中…");
-    format!(
-        "{}<div style='display:flex;align-items:center;gap:12px;padding:16px 18px;\
-         background:#ddf4ff;border:1px solid #b6e3ff;border-radius:8px;font-size:14px'>\
-         <span class='dssp' style='width:20px;height:20px;border-width:3px;display:inline-block'></span>\
-         <span>🔍 {msg}</span></div>",
-        header(target),
-    )
-}
-
-/// One item row (inside the delete form). Shows the type icon, name, size, the
-/// deterministic hint chip, a "reveal in Finder" link, the user's pulled note (📝)
-/// with an edit link that returns here, and — only for reclaimable hints — a
-/// "move to Trash" checkbox.
-fn row_html(target: Target, it: &Item, notes_map: &BTreeMap<String, String>) -> String {
-    let (chip_label, chip_color) = it.hint.chip();
-    let icon = if it.is_dir { "📁" } else { "📄" };
-    let path_str = it.path.to_string_lossy();
-    // Reclaimable items get a checkbox; irreplaceable/review items get a nudge.
-    let checkbox = if it.hint.deletable() {
-        format!(
-            "<input type='checkbox' name='del' value='{}' style='width:16px;height:16px;flex:none'>",
-            esc(&path_str),
-        )
+/// A non-personal, metadata-only description for a triaged item: its type and
+/// extension plus the deterministic hint's meaning. Contains no filename.
+fn hint_desc(hint: Hint, ext: &str, is_dir: bool, ja: bool) -> String {
+    let kind = if is_dir {
+        if ja {
+            "フォルダ".to_string()
+        } else {
+            "a folder".to_string()
+        }
+    } else if ext.is_empty() {
+        if ja {
+            "拡張子なしのファイル".to_string()
+        } else {
+            "a file (no extension)".to_string()
+        }
+    } else if ja {
+        format!(".{ext} ファイル")
     } else {
-        String::new()
+        format!("a .{ext} file")
     };
-    // Reveal-in-Finder link (delegated listener in the shell POSTs to /reveal).
-    let reveal = {
-        let title = t("Reveal in Finder", "Finder で開く");
-        format!(
-            "<a href='#' class='dsrev' data-path='{p}' title='{title}' \
-             style='color:#57606a;font-size:12px;text-decoration:none;cursor:pointer;\
-             border-bottom:1px dotted #afb8c1'>📂 {title}</a>",
-            p = esc(&path_str),
-        )
-    };
-    // The pulled Layer-2 note (📝) + an edit link that comes back to this triage view.
-    let note_href = format!(
-        "/note?path={}&from=triage:{}",
-        percent_encode(&path_str),
-        target.as_str()
-    );
-    let note_block = match notes::for_path(notes_map, &path_str) {
-        Some(note) => format!(
-            "<div style='margin-top:6px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:6px;\
-             padding:6px 9px;font-size:13px;white-space:pre-wrap'>📝 {}\
-             <div style='margin-top:3px'><a href='{note_href}' style='font-size:12px'>{}</a></div></div>",
-            esc(note),
-            t("Edit note", "メモを編集"),
+    let meaning = match hint {
+        Hint::Keep => t(
+            "deterministic hint: keep — media/recording/creative, likely irreplaceable; prefer archiving to external over deleting",
+            "決定論ヒント: 保全 — メディア/録音/制作物で再取得不可の可能性。削除より外付けへ退避を",
         ),
-        None => format!(
-            "<div style='margin-top:6px'><a href='{note_href}' style='font-size:12px;color:#57606a'>{}</a></div>",
-            t("📝 Add a note", "📝 メモを書く"),
+        Hint::Duplicate => t(
+            "deterministic hint: duplicate — an archive whose unpacked folder exists nearby (likely a redundant copy)",
+            "決定論ヒント: 重複候補 — 展開済みフォルダが隣にある書庫（冗長コピーの可能性）",
+        ),
+        Hint::Redownloadable => t(
+            "deterministic hint: re-downloadable — an installer or a cloud/transfer-service export",
+            "決定論ヒント: 再取得可 — インストーラ、またはクラウド/転送サービスの書き出し",
+        ),
+        Hint::Review => t(
+            "deterministic hint: review — open it to decide",
+            "決定論ヒント: 要確認 — 中身を見て判断",
         ),
     };
-    // Media/review items: an explicit "archive to external" nudge instead of delete.
-    let nudge = if matches!(it.hint, Hint::Keep) {
-        format!(
-            "<div style='margin-top:4px;font-size:12px;color:#1a7f37'>{}</div>",
-            t("← archive to an external drive", "← 外付けへ退避を")
-        )
+    if ja {
+        format!("{kind}。{meaning}")
     } else {
-        String::new()
-    };
-    format!(
-        "<div style='display:flex;justify-content:space-between;gap:12px;align-items:flex-start;\
-         padding:9px 11px;border:1px solid #d0d7de;border-radius:8px;margin:6px 0;background:#fff'>\
-         <div style='min-width:0'>\
-         <div style='display:flex;align-items:center;gap:8px'>{checkbox}\
-         <span style='overflow-wrap:anywhere'>{icon} {name}</span></div>\
-         <div style='margin-top:5px'>\
-         <span style='background:{chip_color};color:#fff;font-size:11px;padding:2px 8px;border-radius:10px'>{chip_label}</span> \
-         {reveal}</div>{nudge}{note_block}</div>\
-         <span style='color:#57606a;white-space:nowrap'>{size}</span></div>",
-        name = esc(&it.name),
-        size = human(it.size),
-    )
-}
-
-/// The triage picker, rendered from already-computed items (no filesystem work).
-pub fn ready_page(target: Target, items: &[Item]) -> String {
-    let mut out = header(target);
-    if items.is_empty() {
-        out.push_str(&format!(
-            "<p style='color:#57606a'>{}</p>",
-            t("Nothing to show.", "表示する項目はありません。")
-        ));
-        return out;
+        format!("{kind}. {meaning}")
     }
-    let notes_map = notes::all();
-    let any_deletable = items.iter().any(|i| i.hint.deletable());
-    let confirm = t(
-        "Move the selected items to the Trash? (recoverable)",
-        "選択した項目をゴミ箱へ移動しますか？（復元可能）",
-    );
-    out.push_str(&format!(
-        "<form method='post' action='/triage' onsubmit='return confirm(\"{confirm}\")'>\
-         <input type='hidden' name='target' value='{}'>",
-        target.as_str()
-    ));
-    for it in items {
-        out.push_str(&row_html(target, it, &notes_map));
-    }
-    if any_deletable {
-        let button = t("🗑 Move selected to Trash", "🗑 選択項目をゴミ箱へ");
-        let note = t(
-            "Only duplicates and re-downloadable items can be ticked. Checked items go to \
-             the Trash (recoverable) — never deleted outright. Everything else: archive it, \
-             or open it in Finder to decide.",
-            "チェックできるのは重複候補・再取得可のみ。選んだ項目はゴミ箱へ（復元可）— 完全削除は \
-             しません。それ以外は外付けへ退避するか、Finder で中身を確認してください。",
-        );
-        out.push_str(&format!(
-            "<button type='submit' style='margin-top:10px;background:#cf222e;color:#fff;border:0;\
-             border-radius:8px;padding:9px 18px;font-size:14px;cursor:pointer'>{button}</button>\
-             <div style='color:#57606a;font-size:12px;margin-top:6px'>{note}</div>"
-        ));
-    } else {
-        out.push_str(&format!(
-            "<div style='color:#57606a;font-size:12px;margin-top:10px'>{}</div>",
-            t(
-                "Nothing here is a one-click delete candidate — archive what you want to keep, \
-                 or open items in Finder to decide.",
-                "ここにワンクリック削除候補はありません — 残すものは退避し、判断は Finder で中身を確認して。",
-            )
-        ));
-    }
-    out.push_str("</form>");
-    out
 }
 
 #[cfg(test)]
@@ -525,5 +452,36 @@ mod tests {
     fn handle_post_without_target_is_a_noop_redirect() {
         // No `target` → nothing is trashed and it redirects to the Scan page.
         assert_eq!(handle_post("del=%2Ftmp%2Fx"), "/");
+    }
+
+    #[test]
+    fn synthetic_findings_never_leak_the_filename_to_the_ai_payload() {
+        // A real filename with a personal name must be masked away entirely; only
+        // the (non-personal) extension + hint reach the AI. This guards the privacy
+        // choice: filenames are NOT sent.
+        let items = vec![Item {
+            path: PathBuf::from("/Users/someone/Downloads/TsukadaSan_MTG20261116.m4a"),
+            name: "TsukadaSan_MTG20261116.m4a".to_string(),
+            size: 1024,
+            is_dir: false,
+            hint: Hint::Keep,
+        }];
+        let f = synthetic_findings(&items, false);
+        assert_eq!(f[0].severity, "keep");
+        assert!(
+            f[0].description.contains(".m4a"),
+            "extension should be sent"
+        );
+        assert!(
+            !f[0].description.contains("Tsukada"),
+            "filename must not be in the description"
+        );
+        // The actual masking source used to build the AI request.
+        let sent = serde_json::to_string(&crate::ai_preview::finding_items(&f)).expect("serialize");
+        assert!(
+            !sent.contains("Tsukada"),
+            "filename must NOT reach the AI payload: {sent}"
+        );
+        assert!(sent.contains(".m4a"), "extension survives in the payload");
     }
 }

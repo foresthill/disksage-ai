@@ -79,12 +79,14 @@ pub(crate) fn handle(req: Request, state: &State) {
         ("/settings", true) => actions::settings_save(req, state),
         ("/breakdown", true) => actions::breakdown(req, state),
         ("/triage", true) => actions::triage(req, state),
+        ("/triage-ai", true) => actions::triage_ai(req, state),
         ("/note", true) => actions::note(req),
         ("/keep", true) => actions::keep(req),
         // GET (or any-method) read routes.
         ("/report", _) => report_page(req, &url),
         ("/breakdown", _) => breakdown_page(req, &url, state),
         ("/triage", _) => triage_page(req, &url, state),
+        ("/triage-ai-preview", _) => triage_ai_preview(req, &url, state),
         ("/note", _) => note_page(req, &url),
         ("/keep", _) => keep_page(req, &url),
         ("/ollama-models", _) => ollama_models(req, &url),
@@ -278,12 +280,51 @@ fn triage_page(req: Request, url: &str, state: &State) {
         }
     };
     let (body, refresh) = match cached {
-        Some(items) => (triage::ready_page(target, &items), false),
-        None => (triage::loading_page(target), true),
+        Some(items) => {
+            // Build the ready page under the lock so it can borrow the opt-in AI
+            // verdicts for this target (Analysis isn't Clone). Refresh while the AI
+            // call is in flight so the verdicts appear when they land.
+            let s = state.lock().unwrap();
+            let ai_running = s.triage_ai_running == Some(target);
+            let ai = match &s.triage_ai {
+                Some((tg, r)) if *tg == target => Some(r),
+                _ => None,
+            };
+            (
+                crate::triage_page::ready_page(target, &items, ai, ai_running),
+                ai_running,
+            )
+        }
+        None => (crate::triage_page::loading_page(target), true),
     };
     html(
         req,
         crate::page::shell("scan", t("Scan", "スキャン"), &body, refresh),
+    );
+}
+
+/// Transparency for the AI triage: show exactly the masked metadata the AI would
+/// receive for a folder's items (reusing the shared `/ai-preview` renderer on the
+/// synthetic findings). Filenames are masked to `<dirN>` here, proving they aren't
+/// sent. Uses the cached triage items when present, else computes them once.
+fn triage_ai_preview(req: Request, url: &str, state: &State) {
+    let target = match reports::query_param(url, "target").and_then(triage::Target::parse) {
+        Some(x) => x,
+        None => return not_found(req, "not found"),
+    };
+    let items = {
+        let s = state.lock().unwrap();
+        match &s.triage {
+            Some((tg, items)) if *tg == target => Some(items.clone()),
+            _ => None,
+        }
+    }
+    .unwrap_or_else(|| triage::items(target));
+    let findings = triage::synthetic_findings(&items, crate::lang::is_ja());
+    let body = crate::ai_preview_page::page_html(Some(&findings));
+    html(
+        req,
+        crate::page::shell("scan", t("Scan", "スキャン"), &body, false),
     );
 }
 

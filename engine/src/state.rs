@@ -46,6 +46,14 @@ pub(crate) struct ScanState {
     pub(crate) triage: Option<(crate::triage::Target, Vec<crate::triage::Item>)>,
     /// The target currently being computed in the background (None = idle).
     pub(crate) triage_running: Option<crate::triage::Target>,
+    /// Opt-in AI verdicts for the folder triage, keyed by the target they were
+    /// computed for (so a verdict for one folder never shows on another). The AI
+    /// sees metadata only (masked path, extension, size, hint, masked note) — never
+    /// a raw filename. Cleared on a new scan and after a triage delete (indices
+    /// would shift).
+    pub(crate) triage_ai: Option<(crate::triage::Target, Result<crate::ai::Analysis, String>)>,
+    /// The target whose AI triage is running in the background (None = idle).
+    pub(crate) triage_ai_running: Option<crate::triage::Target>,
 }
 
 pub(crate) type State = Arc<Mutex<ScanState>>;
@@ -72,6 +80,7 @@ pub(crate) fn trigger_scan(state: State) {
         s.chat_running = false;
         s.breakdown = None; // drill-down items may have changed (e.g. after a delete)
         s.triage = None; // folder-triage items may have changed too
+        s.triage_ai = None; // AI verdicts were for the previous triage items
         s.scanning = false;
     });
 }
