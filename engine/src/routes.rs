@@ -16,6 +16,7 @@ use crate::reports;
 use crate::settings;
 use crate::state::State;
 use crate::triage;
+use crate::triage_ai;
 use crate::util::percent_decode;
 
 /// HTML content-type header.
@@ -87,6 +88,7 @@ pub(crate) fn handle(req: Request, state: &State) {
         ("/breakdown", _) => breakdown_page(req, &url, state),
         ("/triage", _) => triage_page(req, &url, state),
         ("/triage-ai-preview", _) => triage_ai_preview(req, &url, state),
+        ("/pick", _) => pick_page(req, &url),
         ("/note", _) => note_page(req, &url),
         ("/keep", _) => keep_page(req, &url),
         ("/ollama-models", _) => ollama_models(req, &url),
@@ -256,7 +258,11 @@ fn breakdown_page(req: Request, url: &str, state: &State) {
 /// (the ready picker if cached, else a loading page that auto-refreshes until the
 /// background compute lands). The POST side lives in `actions::triage`.
 fn triage_page(req: Request, url: &str, state: &State) {
-    let target = match reports::query_param(url, "target").and_then(triage::Target::parse) {
+    let target = match reports::query_param(url, "target")
+        .map(percent_decode)
+        .as_deref()
+        .and_then(triage::Target::parse)
+    {
         Some(x) => x,
         None => return not_found(req, "not found"),
     };
@@ -265,13 +271,14 @@ fn triage_page(req: Request, url: &str, state: &State) {
         match &s.triage {
             Some((x, items)) if *x == target => Some(items.clone()),
             _ => {
-                if s.triage_running != Some(target) {
-                    s.triage_running = Some(target);
+                if s.triage_running.as_ref() != Some(&target) {
+                    s.triage_running = Some(target.clone());
                     let st = state.clone();
+                    let tg = target.clone();
                     std::thread::spawn(move || {
-                        let items = triage::items(target);
+                        let items = triage::items(&tg);
                         let mut s = st.lock().unwrap();
-                        s.triage = Some((target, items));
+                        s.triage = Some((tg, items));
                         s.triage_running = None;
                     });
                 }
@@ -285,21 +292,21 @@ fn triage_page(req: Request, url: &str, state: &State) {
             // verdicts for this target (Analysis isn't Clone). Refresh while the AI
             // call is in flight so the verdicts appear when they land.
             let s = state.lock().unwrap();
-            let ai_running = s.triage_ai_running == Some(target);
+            let ai_running = s.triage_ai_running.as_ref() == Some(&target);
             let ai = match &s.triage_ai {
                 Some((tg, r)) if *tg == target => Some(r),
                 _ => None,
             };
             (
-                crate::triage_page::ready_page(target, &items, ai, ai_running),
+                crate::triage_page::ready_page(&target, &items, ai, ai_running),
                 ai_running,
             )
         }
-        None => (crate::triage_page::loading_page(target), true),
+        None => (crate::triage_page::loading_page(&target), true),
     };
     html(
         req,
-        crate::page::shell("scan", t("Scan", "スキャン"), &body, refresh),
+        crate::page::shell("pick", t("Scan", "スキャン"), &body, refresh),
     );
 }
 
@@ -308,7 +315,11 @@ fn triage_page(req: Request, url: &str, state: &State) {
 /// synthetic findings). Filenames are masked to `<dirN>` here, proving they aren't
 /// sent. Uses the cached triage items when present, else computes them once.
 fn triage_ai_preview(req: Request, url: &str, state: &State) {
-    let target = match reports::query_param(url, "target").and_then(triage::Target::parse) {
+    let target = match reports::query_param(url, "target")
+        .map(percent_decode)
+        .as_deref()
+        .and_then(triage::Target::parse)
+    {
         Some(x) => x,
         None => return not_found(req, "not found"),
     };
@@ -319,12 +330,22 @@ fn triage_ai_preview(req: Request, url: &str, state: &State) {
             _ => None,
         }
     }
-    .unwrap_or_else(|| triage::items(target));
-    let findings = triage::synthetic_findings(&items, crate::lang::is_ja());
+    .unwrap_or_else(|| triage::items(&target));
+    let findings = triage_ai::synthetic_findings(&items, crate::lang::is_ja());
     let body = crate::ai_preview_page::page_html(Some(&findings));
     html(
         req,
-        crate::page::shell("scan", t("Scan", "スキャン"), &body, false),
+        crate::page::shell("pick", t("Scan", "スキャン"), &body, false),
+    );
+}
+
+/// The folder picker: browse directories under $HOME and choose one to triage.
+fn pick_page(req: Request, url: &str) {
+    let dir = reports::query_param(url, "dir").map(percent_decode);
+    let body = crate::pick::page_html(dir.as_deref());
+    html(
+        req,
+        crate::page::shell("pick", t("Pick a folder", "フォルダを選ぶ"), &body, false),
     );
 }
 

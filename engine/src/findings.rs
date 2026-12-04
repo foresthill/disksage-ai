@@ -256,7 +256,7 @@ pub fn findings_html(findings: &[Finding], ai: Option<&[Judgment]>) -> String {
             Some(x) => format!(
                 "<div style='margin-top:6px'><a href='/triage?target={}' class='{}' \
                  style='font-size:13px'>{}</a></div>",
-                x.as_str(),
+                crate::util::percent_encode(&x.param()),
                 crate::page::BUSY_LINK_CLASS,
                 t("🔎 Triage contents →", "🔎 中身を精査する →"),
             ),

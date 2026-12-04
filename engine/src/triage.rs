@@ -20,28 +20,41 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::lang::t;
-use crate::scan::Finding;
 use crate::trash;
-use crate::util::{home_dir, percent_decode};
-use crate::walk::{dir_size, file_size};
+use crate::util::{home_dir, percent_decode, percent_encode};
+use crate::walk::{dir_size, file_size, tildify};
 
-/// Which folder we are triaging. Only safe, well-known user folders — never an
-/// arbitrary client-supplied path (we never walk or trash outside these).
-#[derive(Clone, Copy, PartialEq)]
+/// Which folder we are triaging: a well-known shortcut (`Downloads`), or any folder
+/// the user picked via the picker (`Custom`). A custom path is NEVER trusted as-is —
+/// `dir()` canonicalises it and requires it to resolve to a directory *under the
+/// user's home*, so we can neither walk nor trash outside `$HOME` (symlink escapes
+/// included). Every consumer goes through `dir()`, so an out-of-home or bogus path
+/// yields `None` → an empty listing and a rejected delete.
+#[derive(Clone, PartialEq)]
 pub enum Target {
     Downloads,
+    /// A user-picked folder. The stored path is the raw (decoded) request value;
+    /// it is validated/canonicalised in `dir()`, not here.
+    Custom(PathBuf),
 }
 
 impl Target {
+    /// Parse an already-percent-decoded `target` value. `"downloads"` is the known
+    /// shortcut; any absolute path becomes a `Custom` (gated later by `dir()`).
+    /// Anything else is rejected (the caller 404s).
     pub fn parse(s: &str) -> Option<Target> {
         match s {
             "downloads" => Some(Target::Downloads),
+            p if p.starts_with('/') => Some(Target::Custom(PathBuf::from(p))),
             _ => None,
         }
     }
-    pub fn as_str(&self) -> &'static str {
+    /// The canonical, un-encoded `target` value (round-trips through `parse`).
+    /// Percent-encode this before putting it in a URL.
+    pub fn param(&self) -> String {
         match self {
-            Target::Downloads => "downloads",
+            Target::Downloads => "downloads".to_string(),
+            Target::Custom(p) => p.to_string_lossy().into_owned(),
         }
     }
     /// The finding id whose card links here.
@@ -51,14 +64,23 @@ impl Target {
             _ => None,
         }
     }
+    /// The real folder to triage, or `None` if it isn't a readable directory under
+    /// the user's home. This is the single security gate for custom targets.
     fn dir(&self) -> Option<PathBuf> {
         match self {
             Target::Downloads => home_dir().map(|h| h.join("Downloads")),
+            Target::Custom(p) => {
+                let home = std::fs::canonicalize(home_dir()?).ok()?;
+                let canon = std::fs::canonicalize(p).ok()?;
+                (canon.is_dir() && canon.starts_with(&home)).then_some(canon)
+            }
         }
     }
-    pub fn label(&self) -> &'static str {
+    /// A short display label for the folder (tilde-relative for custom paths).
+    pub fn label(&self) -> String {
         match self {
-            Target::Downloads => "~/Downloads",
+            Target::Downloads => "~/Downloads".to_string(),
+            Target::Custom(p) => tildify(p),
         }
     }
 }
@@ -120,7 +142,7 @@ const INSTALLER_EXT: &[&str] = &["dmg", "pkg", "exe", "msi", "deb", "appimage"];
 const ARCHIVE_EXT: &[&str] = &["zip", "tar", "gz", "tgz", "bz2", "rar", "7z"];
 
 /// Lowercased final extension of a file name (empty if none).
-fn ext_of(name: &str) -> String {
+pub(crate) fn ext_of(name: &str) -> String {
     name.rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
         .unwrap_or_default()
@@ -221,7 +243,7 @@ fn sizes_parallel(entries: Vec<(PathBuf, bool)>) -> Vec<(PathBuf, bool, u64)> {
 
 /// The immediate children of the target folder, largest first (capped so the page
 /// stays reasonable), each sized, typed and classified.
-pub fn items(target: Target) -> Vec<Item> {
+pub fn items(target: &Target) -> Vec<Item> {
     let dir = match target.dir() {
         Some(d) => d,
         None => return Vec::new(),
@@ -271,7 +293,7 @@ pub fn items(target: Target) -> Vec<Item> {
 /// a direct child of the target folder, still exist, and classify as a reclaimable
 /// hint (duplicate / re-downloadable). Re-derived from disk, never trusting the
 /// client — so a crafted path can neither escape the folder nor trash kept data.
-pub fn is_deletable(target: Target, path: &Path) -> bool {
+pub fn is_deletable(target: &Target, path: &Path) -> bool {
     let dir = match target.dir() {
         Some(d) => d,
         None => return false,
@@ -315,86 +337,11 @@ pub fn handle_post(body: &str) -> String {
         (k == "del").then(|| percent_decode(v))
     }) {
         let pb = PathBuf::from(&p);
-        if is_deletable(target, &pb) {
+        if is_deletable(&target, &pb) {
             let _ = trash::to_trash(&pb);
         }
     }
-    format!("/triage?target={}", target.as_str())
-}
-
-/// Build the AI payload for the triage items as synthetic `Finding`s, so the whole
-/// existing AI pipeline (masking via `ai_preview::finding_items`, `/ai-preview`,
-/// every backend, audit logging) is reused unchanged. PRIVACY: each synthetic
-/// finding's `path` is the real item path — but `finding_items` masks it, and the
-/// leaf (the filename) is a user-specific component, so it becomes `<dirN>` and the
-/// real filename is NEVER sent. What the AI actually receives is metadata only: the
-/// extension (non-personal), the size, the deterministic hint (`heuristic_severity`),
-/// a type/ext/hint `description`, and the user's own note (pulled by path, masked).
-/// Items keep their order so judgments line up with the rendered rows by index.
-pub fn synthetic_findings(items: &[Item], lang_ja: bool) -> Vec<Finding> {
-    items
-        .iter()
-        .map(|it| {
-            let ext = if it.is_dir {
-                String::new()
-            } else {
-                ext_of(&it.name)
-            };
-            Finding {
-                id: "triage_item",
-                path: it.path.to_string_lossy().into_owned(),
-                size: it.size,
-                severity: it.hint.as_key(),
-                description: hint_desc(it.hint, &ext, it.is_dir, lang_ja),
-                action: String::new(),
-            }
-        })
-        .collect()
-}
-
-/// A non-personal, metadata-only description for a triaged item: its type and
-/// extension plus the deterministic hint's meaning. Contains no filename.
-fn hint_desc(hint: Hint, ext: &str, is_dir: bool, ja: bool) -> String {
-    let kind = if is_dir {
-        if ja {
-            "フォルダ".to_string()
-        } else {
-            "a folder".to_string()
-        }
-    } else if ext.is_empty() {
-        if ja {
-            "拡張子なしのファイル".to_string()
-        } else {
-            "a file (no extension)".to_string()
-        }
-    } else if ja {
-        format!(".{ext} ファイル")
-    } else {
-        format!("a .{ext} file")
-    };
-    let meaning = match hint {
-        Hint::Keep => t(
-            "deterministic hint: keep — media/recording/creative, likely irreplaceable; prefer archiving to external over deleting",
-            "決定論ヒント: 保全 — メディア/録音/制作物で再取得不可の可能性。削除より外付けへ退避を",
-        ),
-        Hint::Duplicate => t(
-            "deterministic hint: duplicate — an archive whose unpacked folder exists nearby (likely a redundant copy)",
-            "決定論ヒント: 重複候補 — 展開済みフォルダが隣にある書庫（冗長コピーの可能性）",
-        ),
-        Hint::Redownloadable => t(
-            "deterministic hint: re-downloadable — an installer or a cloud/transfer-service export",
-            "決定論ヒント: 再取得可 — インストーラ、またはクラウド/転送サービスの書き出し",
-        ),
-        Hint::Review => t(
-            "deterministic hint: review — open it to decide",
-            "決定論ヒント: 要確認 — 中身を見て判断",
-        ),
-    };
-    if ja {
-        format!("{kind}。{meaning}")
-    } else {
-        format!("{kind}. {meaning}")
-    }
+    format!("/triage?target={}", percent_encode(&target.param()))
 }
 
 #[cfg(test)]
@@ -449,39 +396,35 @@ mod tests {
     }
 
     #[test]
-    fn handle_post_without_target_is_a_noop_redirect() {
-        // No `target` → nothing is trashed and it redirects to the Scan page.
-        assert_eq!(handle_post("del=%2Ftmp%2Fx"), "/");
+    fn parse_and_param_round_trip() {
+        assert!(matches!(
+            Target::parse("downloads"),
+            Some(Target::Downloads)
+        ));
+        assert_eq!(Target::parse("downloads").unwrap().param(), "downloads");
+        // Any absolute path becomes a Custom target, round-tripping its param.
+        let t = Target::parse("/Users/x/My Folder").unwrap();
+        assert!(matches!(t, Target::Custom(_)));
+        assert_eq!(t.param(), "/Users/x/My Folder");
+        // Non-path, non-shortcut strings are rejected (the route 404s).
+        assert!(Target::parse("evil").is_none());
+        assert!(Target::parse("").is_none());
     }
 
     #[test]
-    fn synthetic_findings_never_leak_the_filename_to_the_ai_payload() {
-        // A real filename with a personal name must be masked away entirely; only
-        // the (non-personal) extension + hint reach the AI. This guards the privacy
-        // choice: filenames are NOT sent.
-        let items = vec![Item {
-            path: PathBuf::from("/Users/someone/Downloads/TsukadaSan_MTG20261116.m4a"),
-            name: "TsukadaSan_MTG20261116.m4a".to_string(),
-            size: 1024,
-            is_dir: false,
-            hint: Hint::Keep,
-        }];
-        let f = synthetic_findings(&items, false);
-        assert_eq!(f[0].severity, "keep");
-        assert!(
-            f[0].description.contains(".m4a"),
-            "extension should be sent"
-        );
-        assert!(
-            !f[0].description.contains("Tsukada"),
-            "filename must not be in the description"
-        );
-        // The actual masking source used to build the AI request.
-        let sent = serde_json::to_string(&crate::ai_preview::finding_items(&f)).expect("serialize");
-        assert!(
-            !sent.contains("Tsukada"),
-            "filename must NOT reach the AI payload: {sent}"
-        );
-        assert!(sent.contains(".m4a"), "extension survives in the payload");
+    fn custom_target_is_gated_to_home() {
+        // A directory outside the user's home resolves to None, so it is never
+        // walked or trashed (the single security gate for custom targets).
+        assert!(Target::Custom(PathBuf::from("/")).dir().is_none());
+        // The home directory itself (hence anything under it) is accepted.
+        if let Some(home) = crate::util::home_dir() {
+            assert!(Target::Custom(home).dir().is_some());
+        }
+    }
+
+    #[test]
+    fn handle_post_without_target_is_a_noop_redirect() {
+        // No `target` → nothing is trashed and it redirects to the Scan page.
+        assert_eq!(handle_post("del=%2Ftmp%2Fx"), "/");
     }
 }

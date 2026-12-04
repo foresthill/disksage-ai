@@ -109,7 +109,7 @@ fn return_to(from: &str) -> String {
     }
     if let Some(tgt) = from.strip_prefix("triage:") {
         if let Some(target) = crate::triage::Target::parse(tgt) {
-            return format!("/triage?target={}", target.as_str());
+            return format!("/triage?target={}", percent_encode(&target.param()));
         }
     }
     "/".to_string()

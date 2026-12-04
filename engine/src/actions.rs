@@ -17,7 +17,7 @@ use crate::routes::{empty, redirect};
 use crate::settings;
 use crate::state::{trigger_scan, State};
 use crate::trash;
-use crate::util::percent_decode;
+use crate::util::{percent_decode, percent_encode};
 
 /// AI judgment (opt-in): run analyze() in the background on the current findings;
 /// the page shows "asking…" then the per-finding verdicts.
@@ -297,7 +297,7 @@ pub(crate) fn triage(mut req: Request, state: &State) {
 
 /// Folder-triage AI (opt-in): judge the cached triage items off the request thread.
 /// The AI sees metadata only (masked path, extension, size, hint, masked note) —
-/// never a raw filename (see `triage::synthetic_findings`). Guarded so a double
+/// never a raw filename (see `triage_ai::synthetic_findings`). Guarded so a double
 /// submit doesn't stack calls; verdicts are keyed by target.
 pub(crate) fn triage_ai(mut req: Request, state: &State) {
     let mut body = String::new();
@@ -318,7 +318,7 @@ pub(crate) fn triage_ai(mut req: Request, state: &State) {
             _ => None,
         }
     };
-    let loc = format!("/triage?target={}", target.as_str());
+    let loc = format!("/triage?target={}", percent_encode(&target.param()));
     let items = match items {
         Some(i) => i,
         // Items not cached yet — the triage GET will compute them; just go back.
@@ -326,10 +326,10 @@ pub(crate) fn triage_ai(mut req: Request, state: &State) {
     };
     let go = {
         let mut s = state.lock().unwrap();
-        if s.triage_ai_running == Some(target) {
+        if s.triage_ai_running.as_ref() == Some(&target) {
             false
         } else {
-            s.triage_ai_running = Some(target);
+            s.triage_ai_running = Some(target.clone());
             s.triage_ai = None;
             true
         }
@@ -338,7 +338,7 @@ pub(crate) fn triage_ai(mut req: Request, state: &State) {
         let st = state.clone();
         let ja = is_ja();
         thread::spawn(move || {
-            let findings = crate::triage::synthetic_findings(&items, ja);
+            let findings = crate::triage_ai::synthetic_findings(&items, ja);
             let result = ai::analyze(&findings, ja);
             let mut s = st.lock().unwrap();
             s.triage_ai = Some((target, result));
