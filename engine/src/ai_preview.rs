@@ -125,6 +125,14 @@ fn items_from_rows(rows: &[Row]) -> Vec<Value> {
                 // /ai-preview so "the UI shows exactly what's sent" stays true.
                 item["recipe"] = recipe;
             }
+            if let Some(keep_guide) = keep_guide_value(r.pattern_id) {
+                // Layer-1 "collective knowledge" for don't-touch items: the pattern's
+                // "why keep this" guide (why_keep / risk / source) — the don't-touch
+                // counterpart of `recipe`. Maintainer-authored catalog text keyed by
+                // pattern id, so no user data and not masked. Surfaced in /ai-preview
+                // like the recipe so "the UI shows exactly what's sent" stays true.
+                item["keep_guide"] = keep_guide;
+            }
             item
         })
         .collect()
@@ -145,6 +153,28 @@ fn recipe_value(id: &str) -> Option<Value> {
         v.insert("caveat".into(), Value::String(c));
     }
     if let Some(s) = r.source {
+        v.insert("source".into(), Value::String(s));
+    }
+    if v.is_empty() {
+        None
+    } else {
+        Some(Value::Object(v))
+    }
+}
+
+/// A pattern's "why keep this" guide as a JSON object for the prompt, or None if it
+/// has none. Provenance: the built-in / community pattern library. The don't-touch
+/// counterpart of `recipe_value`.
+fn keep_guide_value(id: &str) -> Option<Value> {
+    let g = crate::patterns::keep_guide_for(id)?;
+    let mut v = serde_json::Map::new();
+    if !g.why_keep.is_empty() {
+        v.insert("why_keep".into(), Value::String(g.why_keep));
+    }
+    if let Some(r) = g.risk {
+        v.insert("risk".into(), Value::String(r));
+    }
+    if let Some(s) = g.source {
         v.insert("source".into(), Value::String(s));
     }
     if v.is_empty() {
@@ -213,6 +243,28 @@ mod tests {
         assert!(recipe["source"].as_str().unwrap().starts_with("https://"));
         // A pattern without a recipe carries no recipe key.
         assert!(items[1].get("recipe").is_none());
+    }
+
+    #[test]
+    fn keep_guide_is_attached_to_items_for_dont_touch_patterns() {
+        // claude_vm carries a keep_guide in the built-in library; npm_cache (a
+        // safe-to-delete recipe pattern) does not.
+        let f = vec![
+            finding(
+                "claude_vm",
+                "~/Library/Application Support/Claude/vm_bundles",
+            ),
+            finding("npm_cache", "~/.npm/_cacache"),
+        ];
+        let items = items_from_rows(&rows_with_context(&f, &BTreeMap::new(), &BTreeMap::new()));
+        let kg = items[0]
+            .get("keep_guide")
+            .expect("claude_vm item has a keep_guide");
+        assert!(kg.get("why_keep").is_some());
+        // The don't-touch guide carries the risk of deleting it by hand.
+        assert!(kg.get("risk").is_some());
+        // A recipe pattern carries no keep_guide key.
+        assert!(items[1].get("keep_guide").is_none());
     }
 
     #[test]

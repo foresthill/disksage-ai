@@ -39,6 +39,33 @@ fn recipe_preview(id: &str, label: &str) -> String {
     )
 }
 
+/// The "why keep this" guide rendered for the preview table (text, not masked —
+/// same catalog data the prompt sends), so the user sees it before it leaves. The
+/// don't-touch counterpart of `recipe_preview`. Empty when there's no keep guide.
+fn keep_guide_preview(id: &str, label: &str) -> String {
+    let g = match crate::patterns::keep_guide_for(id) {
+        Some(g) => g,
+        None => return String::new(),
+    };
+    let mut bits: Vec<String> = Vec::new();
+    if !g.why_keep.is_empty() {
+        bits.push(esc(&g.why_keep));
+    }
+    if let Some(r) = &g.risk {
+        bits.push(esc(r));
+    }
+    if let Some(s) = &g.source {
+        bits.push(esc(s));
+    }
+    if bits.is_empty() {
+        return String::new();
+    }
+    format!(
+        "<div style='margin-top:4px;color:#8c959f'>📘 {label}: {}</div>",
+        bits.join(" · ")
+    )
+}
+
 /// The /ai-preview page body: a table of real → masked, exactly what the AI gets.
 pub fn page_html(findings: Option<&[Finding]>) -> String {
     let heading = t(
@@ -46,8 +73,8 @@ pub fn page_html(findings: Option<&[Finding]>) -> String {
         "<h2 style='font-size:18px;margin:2px 0 4px'>🔒 AI に渡す内容</h2>",
     );
     let intro = t(
-        "Exactly the metadata that would be sent — file contents are never sent, and nothing is sent until you press \"Ask the AI\". User/app names are masked to &lt;dirN&gt;. Your own notes and any \"always keep this kind\" decisions are included as context (also masked); since they are free text, review them below and edit them if anything in them should not be sent. Each finding's deletion guide (from the built-in pattern library — no personal data) is also included.",
-        "送信されるメタデータそのものです。ファイル内容は送られず、「AIに判定してもらう」を押すまで何も送信しません。ユーザー/アプリ名は &lt;dirN&gt; にマスクされます。あなたのメモや「この種類は常に残す」設定も文脈として同梱します（同様にマスク）。これらは自由文のため、下の内容を確認し、送りたくない記述があれば編集してください。各検出項目の「削除ガイド」（組み込みパターン由来・個人情報なし）も同梱されます。",
+        "Exactly the metadata that would be sent — file contents are never sent, and nothing is sent until you press \"Ask the AI\". User/app names are masked to &lt;dirN&gt;. Your own notes and any \"always keep this kind\" decisions are included as context (also masked); since they are free text, review them below and edit them if anything in them should not be sent. Each finding's deletion guide, or its \"why keep this\" guide for don't-touch items (from the built-in pattern library — no personal data), is also included.",
+        "送信されるメタデータそのものです。ファイル内容は送られず、「AIに判定してもらう」を押すまで何も送信しません。ユーザー/アプリ名は &lt;dirN&gt; にマスクされます。あなたのメモや「この種類は常に残す」設定も文脈として同梱します（同様にマスク）。これらは自由文のため、下の内容を確認し、送りたくない記述があれば編集してください。各検出項目の「削除ガイド」、または消すな系項目の「なぜ残すべきか」ガイド（組み込みパターン由来・個人情報なし）も同梱されます。",
     );
     let back = t("← Back to Scan", "← スキャンに戻る");
     let mut out = format!(
@@ -83,6 +110,7 @@ pub fn page_html(findings: Option<&[Finding]>) -> String {
     let edit_label = t("edit", "編集");
     let add_label = t("📝 Add a note", "📝 メモを書く");
     let guide_label = t("guide sent", "同梱ガイド");
+    let keepguide_label = t("why-keep guide sent", "同梱・残す理由ガイド");
     let keep_label = t(
         "you chose to always keep this kind",
         "この種類は常に残す設定",
@@ -116,6 +144,9 @@ pub fn page_html(findings: Option<&[Finding]>) -> String {
         // The deletion guide that goes with this finding (catalog text, unmasked),
         // shown so the preview matches the payload exactly.
         let guide = recipe_preview(r.pattern_id, guide_label);
+        // The "why keep this" guide for don't-touch findings (catalog text,
+        // unmasked), shown so the preview matches the payload exactly.
+        let keepguide = keep_guide_preview(r.pattern_id, keepguide_label);
         // The standing "keep this kind" decision, if set — shown so the preview
         // matches the payload (reason masked, same as a note).
         let keep = match &r.masked_keep {
@@ -131,7 +162,7 @@ pub fn page_html(findings: Option<&[Finding]>) -> String {
             "<tr>\
              <td style='padding:6px 8px;border-bottom:1px solid #eaeef2;color:#8c959f'>{}</td>\
              <td style='padding:6px 8px;border-bottom:1px solid #eaeef2'>{}{mark}</td>\
-             <td style='padding:6px 8px;border-bottom:1px solid #eaeef2'>{} <span style='color:#8c959f'>({})</span>{prov}{note}{keep}{guide}</td></tr>",
+             <td style='padding:6px 8px;border-bottom:1px solid #eaeef2'>{} <span style='color:#8c959f'>({})</span>{prov}{note}{keep}{guide}{keepguide}</td></tr>",
             esc(&r.real_path),
             esc(&r.masked_path),
             esc(&r.masked_desc),

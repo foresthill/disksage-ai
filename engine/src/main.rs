@@ -73,6 +73,20 @@ fn cmd_ai(yes: bool, ai_log: bool) {
                 println!("       📘 guide: {}", parts.join(" · "));
             }
         }
+        // The pattern's "why keep this" guide for don't-touch items is sent too
+        // (built-in catalog text, no personal data) — show it so the preview
+        // matches the payload.
+        if let Some(kg) = disksage_engine::patterns::keep_guide_for(r.pattern_id) {
+            let mut parts: Vec<String> = Vec::new();
+            if !kg.why_keep.is_empty() {
+                parts.push(kg.why_keep);
+            }
+            parts.extend(kg.risk);
+            parts.extend(kg.source);
+            if !parts.is_empty() {
+                println!("       📘 keep guide: {}", parts.join(" · "));
+            }
+        }
     }
     if !yes {
         // With --ai-log, write the audit (request + masking) WITHOUT sending —

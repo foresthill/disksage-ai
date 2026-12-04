@@ -41,7 +41,9 @@ fn system_prompt(findings: &[Finding], lang_ja: bool) -> String {
          (masked paths, sizes, heuristic descriptions — you never see file contents). A finding may \
          carry a \"user_note\": the user's own note about that item, useful context but not \
          verified fact; a \"recipe\": curated guidance from DiskSage's pattern library \
-         (why_safe / reclaim / caveat / source) you may rely on as reference; and a \
+         (why_safe / reclaim / caveat / source) you may rely on as reference; a \"keep_guide\": \
+         curated guidance from the same library on why this KIND should NOT be deleted \
+         (why_keep / risk / source), also reliable reference; and a \
          \"standing_decision\" {{keep:true, reason?}}: the user has decided to always keep this \
          KIND of item — respect that choice (their machine, their call) and don't push them to \
          delete it, though it never overrides a real safety concern about irreplaceable data:\n{}\n\n\
