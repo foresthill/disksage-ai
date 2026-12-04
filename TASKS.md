@@ -49,10 +49,25 @@ CLAUDE.md の各所に散っている「次（任意）」をここに集約。�
 ### ナレッジレイヤー（knowledge・Dify 的な「knowledge 付属」構想）
 - ✅ **L1「なぜ残すべきか」ガイド（描画）** — info/消すな系 finding に `📘 なぜ残すべきか`（why_keep/risk/source）を表示。
   `recipe`（削除ガイド）の don't-touch 版。claude_vm(#65577)・photos_library に同梱。**#184・v0.1.39 でリリース済**。
-- ⬜ **Phase 2：keep_guide を AI プロンプトへ同梱** — recipe の #152 と同型。判定/チャットに
-  provenance 付きで渡し、`/ai-preview` にも表示（「UIで見える＝送る」不変条件を維持）。
+- ✅ **Phase 2：keep_guide を AI プロンプトへ同梱** — recipe の #152 と同型。判定/チャットに
+  provenance 付きで渡し、`/ai-preview`・CLI プレビューにも表示（「UIで見える＝送る」不変条件を維持）。
+  **#187・v0.1.40 でリリース済**。
+- ⭐ **【最優先・アプリの心臓部】AI フォルダ精査（pull 型）** — 任意の大きいフォルダ（例: `~/Downloads`）を
+  ユーザーが選ぶ → その直下のファイル一覧（**名前・サイズ・種別・更新日のみ。ファイル内容は送らない**）を
+  AI に渡す → **行ごとの提案**を返す：`keep`（録音・写真・制作物＝再取得不可→保全/外付け退避）/
+  `duplicate`（同名 zip とフォルダ等＝重複候補）/ `re-downloadable`（Drive 書き出し・インストーラ＝再取得可）/
+  `review`（要確認）。keep_guide / recipe / notes / keep の knowledge を文脈に載せれば、まさに Dify 的な
+  「knowledge 付属の判断」になる。**なぜ心臓部か**：いま人間（Opus）が手でやっている「中身を読み解いて
+  保全 vs 回収を見分ける」知性的な精査こそ、既存の「フォルダ×閾値」パターンでは届かない価値。
+  **設計の鉄則**：①pull 型に振り切る（選んだ時だけ AI が読む・結果を保存して自己改善ループを作らない＝
+  中間設計の破綻を回避）②削除は従来どおりゴミ箱経由・ユーザー承認・自動削除しない ③プライバシー＝
+  メタデータのみ（内容は不送信）・`/ai-preview` 相当の送信前確認を必ず通す ④「消す」より「外付けへ退避」を
+  第一提案に（特にメディア・録音・書類）。背景＝2026-12-04 の実機セッション（空き 318MB → 復旧の棚卸しで、
+  `~/Downloads` 5.2GB がほぼ全部データ＝録音/写真/Drive書き出しで、安全枠は重複 zip＋再DL可の ~0.5GB のみ、
+  という判断を人手で行った実例）。memory `ai-folder-triage-vision` 参照。
 - ⬜ **Dify 的な「knowledge 付属」** — パターン/finding に知識ベース（集合知 L1 + 個人 L2 + 出典）を
   アタッチし、AI 判定の文脈として RAG 的に渡す構想。既存の recipe / keep_guide / notes / keep が土台。
+  上の「AI フォルダ精査」はこの構想の具体像の第一号。
   中間設計（自動生成＋人手レビュー）は避け、pull 型・キュレーション PR 型で段階実装する。
   背景は memory `knowledge-layers-vision` / `claude-vm-storage`。
 
