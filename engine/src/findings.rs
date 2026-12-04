@@ -249,6 +249,19 @@ pub fn findings_html(findings: &[Finding], ai: Option<&[Judgment]>) -> String {
             ),
             None => String::new(),
         };
+        // Folder findings (e.g. Downloads) that hold genuine user data: open a
+        // deterministic triage that pulls your notes onto each item and hints
+        // keep/archive vs duplicate/re-downloadable (never a whole-folder delete).
+        let triage = match crate::triage::Target::for_finding(f.id) {
+            Some(x) => format!(
+                "<div style='margin-top:6px'><a href='/triage?target={}' class='{}' \
+                 style='font-size:13px'>{}</a></div>",
+                x.as_str(),
+                crate::page::BUSY_LINK_CLASS,
+                t("🔎 Triage contents →", "🔎 中身を精査する →"),
+            ),
+            None => String::new(),
+        };
         out.push_str(&format!(
             "<div style='border-left:4px solid {c};background:#fff;border:1px solid #d0d7de;\
              border-radius:8px;padding:12px 14px;margin:0'>\
@@ -256,7 +269,7 @@ pub fn findings_html(findings: &[Finding], ai: Option<&[Judgment]>) -> String {
              border-radius:10px'>{}</span>{}</div>\
              <div style='margin-top:6px'>{}</div>\
              {}\
-             <div style='font-size:13px;margin-top:4px'>💡 {}</div>{}{}{}{}{}{}</div>",
+             <div style='font-size:13px;margin-top:4px'>💡 {}</div>{}{}{}{}{}{}{}</div>",
             esc(&f.severity.to_uppercase()),
             crate::provenance::detection_badge(f.id),
             esc(&f.description),
@@ -265,6 +278,7 @@ pub fn findings_html(findings: &[Finding], ai: Option<&[Judgment]>) -> String {
             recipe_html(f.id),
             keep_guide_html(f.id),
             drill,
+            triage,
             ai_badge(ai_by_index.get(&idx).copied()),
             crate::keep::card_html(&keeps, f.id),
             crate::notes::card_html(&notes, &f.path),

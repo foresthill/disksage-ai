@@ -39,6 +39,13 @@ pub(crate) struct ScanState {
     pub(crate) breakdown: Option<(crate::breakdown::Kind, Vec<crate::breakdown::Item>)>,
     /// The kind currently being computed in the background (None = idle).
     pub(crate) breakdown_running: Option<crate::breakdown::Kind>,
+    /// Cached deterministic folder triage (e.g. ~/Downloads): the immediate
+    /// children, sized/typed/classified. Computed off the request path (sizing is a
+    /// per-folder `du`) so `/triage` returns instantly with a loading banner. Holds
+    /// the target it was computed for.
+    pub(crate) triage: Option<(crate::triage::Target, Vec<crate::triage::Item>)>,
+    /// The target currently being computed in the background (None = idle).
+    pub(crate) triage_running: Option<crate::triage::Target>,
 }
 
 pub(crate) type State = Arc<Mutex<ScanState>>;
@@ -64,6 +71,7 @@ pub(crate) fn trigger_scan(state: State) {
         s.chat.clear(); // the conversation was about the previous findings
         s.chat_running = false;
         s.breakdown = None; // drill-down items may have changed (e.g. after a delete)
+        s.triage = None; // folder-triage items may have changed too
         s.scanning = false;
     });
 }
