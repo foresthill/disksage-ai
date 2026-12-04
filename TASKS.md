@@ -5,7 +5,7 @@
 >
 > 記号: ⬜ 未着手 / 🔶 進行中 / 🧪 実機確認待ち（コードは入ったが未検証）
 
-最終更新: 2026-12-02（v0.1.38 リリース時）
+最終更新: 2026-12-04（v0.1.39 リリース時）
 
 ---
 
@@ -48,7 +48,7 @@ CLAUDE.md の各所に散っている「次（任意）」をここに集約。�
 
 ### ナレッジレイヤー（knowledge・Dify 的な「knowledge 付属」構想）
 - ✅ **L1「なぜ残すべきか」ガイド（描画）** — info/消すな系 finding に `📘 なぜ残すべきか`（why_keep/risk/source）を表示。
-  `recipe`（削除ガイド）の don't-touch 版。claude_vm(#65577)・photos_library に同梱。
+  `recipe`（削除ガイド）の don't-touch 版。claude_vm(#65577)・photos_library に同梱。**#184・v0.1.39 でリリース済**。
 - ⬜ **Phase 2：keep_guide を AI プロンプトへ同梱** — recipe の #152 と同型。判定/チャットに
   provenance 付きで渡し、`/ai-preview` にも表示（「UIで見える＝送る」不変条件を維持）。
 - ⬜ **Dify 的な「knowledge 付属」** — パターン/finding に知識ベース（集合知 L1 + 個人 L2 + 出典）を
