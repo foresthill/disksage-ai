@@ -287,7 +287,64 @@ pub(crate) fn triage(mut req: Request, state: &State) {
     let mut body = String::new();
     let _ = req.as_reader().read_to_string(&mut body);
     let loc = crate::triage::handle_post(&body);
-    state.lock().unwrap().triage = None;
+    {
+        let mut s = state.lock().unwrap();
+        s.triage = None; // items changed; recompute on the redirect's GET
+        s.triage_ai = None; // and the AI verdicts were for the old item indices
+    }
+    redirect(req, &loc);
+}
+
+/// Folder-triage AI (opt-in): judge the cached triage items off the request thread.
+/// The AI sees metadata only (masked path, extension, size, hint, masked note) —
+/// never a raw filename (see `triage::synthetic_findings`). Guarded so a double
+/// submit doesn't stack calls; verdicts are keyed by target.
+pub(crate) fn triage_ai(mut req: Request, state: &State) {
+    let mut body = String::new();
+    let _ = req.as_reader().read_to_string(&mut body);
+    let target = body.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        (k == "target").then(|| percent_decode(v))
+    });
+    let target = match target.as_deref().and_then(crate::triage::Target::parse) {
+        Some(x) => x,
+        None => return redirect(req, "/"),
+    };
+    // Judge the items already computed for this target (don't re-walk the folder).
+    let items = {
+        let s = state.lock().unwrap();
+        match &s.triage {
+            Some((tg, items)) if *tg == target => Some(items.clone()),
+            _ => None,
+        }
+    };
+    let loc = format!("/triage?target={}", target.as_str());
+    let items = match items {
+        Some(i) => i,
+        // Items not cached yet — the triage GET will compute them; just go back.
+        None => return redirect(req, &loc),
+    };
+    let go = {
+        let mut s = state.lock().unwrap();
+        if s.triage_ai_running == Some(target) {
+            false
+        } else {
+            s.triage_ai_running = Some(target);
+            s.triage_ai = None;
+            true
+        }
+    };
+    if go {
+        let st = state.clone();
+        let ja = is_ja();
+        thread::spawn(move || {
+            let findings = crate::triage::synthetic_findings(&items, ja);
+            let result = ai::analyze(&findings, ja);
+            let mut s = st.lock().unwrap();
+            s.triage_ai = Some((target, result));
+            s.triage_ai_running = None;
+        });
+    }
     redirect(req, &loc);
 }
 
