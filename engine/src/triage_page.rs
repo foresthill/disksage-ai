@@ -18,7 +18,7 @@ use crate::triage::{Hint, Item, Target};
 use crate::util::{esc, human, percent_encode};
 
 /// Heading + intro + back link, shared by the loading and ready pages.
-fn header(target: Target) -> String {
+fn header(target: &Target) -> String {
     let heading = t(
         "<h2 style='font-size:18px;margin:2px 0 4px'>🔎 Triage — ",
         "<h2 style='font-size:18px;margin:2px 0 4px'>🔎 精査 — ",
@@ -31,18 +31,20 @@ fn header(target: Target) -> String {
          — 削除せず外付けへ退避を。ワンクリック削除は重複・再取得可のものだけに出します。",
     );
     let back = t("← Back to Scan", "← スキャンに戻る");
+    let pick = t("📂 Pick another folder", "📂 別のフォルダを選ぶ");
     format!(
         "{heading}{}</h2>\
          <div style='color:#57606a;font-size:13px;margin-bottom:6px'>{intro}</div>\
-         <div style='margin-bottom:14px'><a href='/' class='dsbusy'>{back}</a></div>",
-        target.label(),
+         <div style='margin-bottom:14px'><a href='/' class='dsbusy'>{back}</a> &nbsp;·&nbsp; \
+         <a href='/pick' class='dsbusy'>{pick}</a></div>",
+        esc(&target.label()),
     )
 }
 
 /// The "computing…" page: sizing each child (a `du` per folder) is slow, so this is
 /// shown instantly while the work runs on a background thread; the shell auto-
 /// refreshes and swaps in [`ready_page`] once the sizes land.
-pub fn loading_page(target: Target) -> String {
+pub fn loading_page(target: &Target) -> String {
     let msg = t("Measuring each item's size…", "各項目のサイズを計測中…");
     format!(
         "{}<div style='display:flex;align-items:center;gap:12px;padding:16px 18px;\
@@ -82,13 +84,14 @@ fn ai_badge(j: Option<&Judgment>) -> String {
 /// a link to the send-preview, and — once a verdict is in — the token usage (and
 /// a dollar cost when the backend reports one) plus a re-run button. Only shown
 /// when an AI backend is configured.
-fn ai_panel(target: Target, ai: Option<&Result<Analysis, String>>, running: bool) -> String {
+fn ai_panel(target: &Target, ai: Option<&Result<Analysis, String>>, running: bool) -> String {
     if !crate::ai::available() {
         return String::new();
     }
-    let tgt = target.as_str();
+    let raw = target.param(); // raw value for the form field (browser encodes on submit)
+    let enc = percent_encode(&raw); // encoded for the preview href
     let preview = format!(
-        "<a href='/triage-ai-preview?target={tgt}' style='font-size:12px'>🔒 {}</a>",
+        "<a href='/triage-ai-preview?target={enc}' style='font-size:12px'>🔒 {}</a>",
         t("Check what's sent", "送信される内容を確認")
     );
     let privacy = t(
@@ -122,7 +125,7 @@ fn ai_panel(target: Target, ai: Option<&Result<Analysis, String>>, running: bool
                     ));
                 }
                 inner.push_str(&ask_button(
-                    tgt,
+                    &raw,
                     t("🧠 Re-run AI triage", "🧠 AI 判定をやり直す"),
                 ));
             }
@@ -131,11 +134,11 @@ fn ai_panel(target: Target, ai: Option<&Result<Analysis, String>>, running: bool
                     "<div style='font-size:12px;color:#cf222e'>⚠️ {}</div>",
                     esc(e)
                 ));
-                inner.push_str(&ask_button(tgt, t("🧠 Try again", "🧠 もう一度")));
+                inner.push_str(&ask_button(&raw, t("🧠 Try again", "🧠 もう一度")));
             }
             None => {
                 inner.push_str(&ask_button(
-                    tgt,
+                    &raw,
                     t("🧠 Ask the AI to triage", "🧠 AI に精査してもらう"),
                 ));
             }
@@ -149,12 +152,13 @@ fn ai_panel(target: Target, ai: Option<&Result<Analysis, String>>, running: bool
 }
 
 /// The POST button that kicks off (or re-runs) the AI triage for a target.
-fn ask_button(target: &str, label: &str) -> String {
+fn ask_button(target_raw: &str, label: &str) -> String {
     format!(
         "<form method='post' action='/triage-ai' style='margin:0'>\
-         <input type='hidden' name='target' value='{target}'>\
+         <input type='hidden' name='target' value='{}'>\
          <button type='submit' style='background:#0969da;color:#fff;border:0;border-radius:8px;\
          padding:8px 16px;font-size:13px;cursor:pointer'>{label}</button></form>",
+        esc(target_raw),
     )
 }
 
@@ -163,7 +167,7 @@ fn ask_button(target: &str, label: &str) -> String {
 /// Layer-2 note with an edit link that returns here, and — only for reclaimable
 /// hints — a "move to Trash" checkbox.
 fn row_html(
-    target: Target,
+    target: &Target,
     it: &Item,
     notes_map: &BTreeMap<String, String>,
     judgment: Option<&Judgment>,
@@ -188,10 +192,12 @@ fn row_html(
             p = esc(&path_str),
         )
     };
+    // The whole `from` value (`triage:<param>`) is percent-encoded as one unit so a
+    // custom path's slashes/spaces survive and decode back correctly in `note_page`.
     let note_href = format!(
-        "/note?path={}&from=triage:{}",
+        "/note?path={}&from={}",
         percent_encode(&path_str),
-        target.as_str()
+        percent_encode(&format!("triage:{}", target.param())),
     );
     let note_block = match notes::for_path(notes_map, &path_str) {
         Some(note) => format!(
@@ -234,7 +240,7 @@ fn row_html(
 /// beyond reading notes once). `ai` carries the opt-in AI verdicts for this target
 /// (matched to items by index); `ai_running` drives the "asking…" state.
 pub fn ready_page(
-    target: Target,
+    target: &Target,
     items: &[Item],
     ai: Option<&Result<Analysis, String>>,
     ai_running: bool,
@@ -268,7 +274,7 @@ pub fn ready_page(
     out.push_str(&format!(
         "<form method='post' action='/triage' onsubmit='return confirm(\"{confirm}\")'>\
          <input type='hidden' name='target' value='{}'>",
-        target.as_str()
+        esc(&target.param())
     ));
     for (i, it) in items.iter().enumerate() {
         out.push_str(&row_html(target, it, &notes_map, judgments[i]));
