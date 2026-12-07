@@ -184,15 +184,47 @@ fn ai_badge(judgment: Option<&Judgment>) -> String {
 /// judgment (matched by its original index).
 pub fn findings_html(findings: &[Finding], ai: Option<&[Judgment]>) -> String {
     if findings.is_empty() {
-        // Lead with the reassuring part: the old "しきい値を超える…" opening read
-        // like an alarm when it actually means the opposite (nothing is over it).
+        // "Nothing over the threshold" is only reassuring when the disk is
+        // actually healthy. On a nearly-full disk the quick scan can still find
+        // nothing — because it only looks inside the user profile, and the big
+        // files live outside it (Program Files, games, pagefile, WSL/Docker disks,
+        // app data folders we don't pattern). Showing a green "✅ All clear" there
+        // is misleading, so switch to a warning that routes to a deeper scan.
+        if let Some(pct) = crate::df::home_disk_fill_percent().filter(|p| *p >= 85) {
+            let ja = crate::lang::is_ja();
+            // Windows: the whole-drive ($MFT) scan reaches outside the profile.
+            let deep = if crate::drivescan::supported() {
+                if ja {
+                    "下の「フルドライブスキャン」（管理者として実行）"
+                } else {
+                    "the whole-drive scan below (run as administrator)"
+                }
+            } else if ja {
+                "下の「じっくりスキャン」"
+            } else {
+                "the deep scan below"
+            };
+            let msg = if ja {
+                format!(
+                    "⚠️ クイックスキャンではしきい値を超える項目は見つかりませんでしたが、\
+                     このディスクは {pct}% 使用中です。大きいファイルはユーザーフォルダの外\
+                     （Program Files・ゲーム・pagefile・VM/Docker のディスク等）にある可能性が\
+                     高いです。{deep}で探してください。"
+                )
+            } else {
+                format!(
+                    "⚠️ The quick scan found nothing over the threshold, but this disk is \
+                     {pct}% full. The big files are likely outside your user folder \
+                     (Program Files, games, pagefile, VM/Docker disks). Run {deep} to find them."
+                )
+            };
+            return format!("<p style='color:#9a6700'>{}</p>", esc(&msg));
+        }
+        // Disk is healthy → the reassuring message is correct.
         let base = t(
             "<p style='color:#57606a'>✅ All clear — nothing is over the size threshold.",
             "<p style='color:#57606a'>✅ 問題なし — サイズがしきい値を超える項目はありませんでした。",
         );
-        // On a full disk the pattern scan can still find nothing (e.g. on Windows,
-        // where most space is outside the user folder). Point to the whole-drive
-        // scan — but only where that panel actually appears.
         let hint = if crate::drivescan::supported() {
             t(
                 " If the disk is still full, try the whole-drive scan below.</p>",
