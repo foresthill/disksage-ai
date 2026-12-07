@@ -38,6 +38,13 @@
 
 CLAUDE.md の各所に散っている「次（任意）」をここに集約。優先度は未確定。
 
+### ⭐ 実用機能（森岡さん要望・高優先）
+- ⭐ **再帰ドリルダウン・ブレイクダウン（DaisyDisk 的）** — 2026-12-07 実機危機（空き118MB→手作業で約10GB回収）で使った掘り下げ方を機能化。
+  `df → ホーム直下 du → 最大ノードへ再帰降下 → 各階層サイズ降順 → 葉を分類（✅キャッシュ/🔁再DL可/📦node_modules/🔴ユーザーデータ退避/⚠️既知バグ/アプリ本体）→ 分類別の提案`。
+  **動機＝今の穴**：パターン×閾値は「フォルダ×閾値」の既知だけ見る→実機でパターン合計~150GBに対しディスク使用426GB、VoiceInk 19GB（録音.wav 1074本）はどのパターンにも当たらず再帰降下で初めて判明。アプリ固有の大容量はパターンでは追えない。
+  **形**：interactive な du ツリーナビゲータ（任意ノードクリック→子をサイズ降順→降下）。既存 `top`（1階層）を多階層再帰に拡張 or `breakdown.rs` を任意フォルダへ一般化（#193 `/pick`＋`Target::dir()` ホームゲートが土台）。分類は patterns severity＋recipe＋keep_guide を流用。鉄則不変（never auto-delete・退避第一・読み取り計測）。詳細 memory `drilldown-breakdown-vision`。
+- ⬜ **（軽量・すぐ）Application Support 大容量データ検出** — 上記の軽量版。`~/Library/Application Support/<app>` 配下の大容量（VoiceInk 等）を info で拾うパターン。アプリ本体/設定と録音データの区別が要るため丸ごと「退避候補」info 扱いが安全。
+
 ### パターン / 検出
 - ⬜ Windows 固有パスの拡充（quick スキャン）: `%LOCALAPPDATA%\Temp`、ブラウザキャッシュ、
   `%LOCALAPPDATA%\Microsoft\Windows\INetCache` 等。**公式パス確認後に** builtin.json へ追記。
