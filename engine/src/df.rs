@@ -105,3 +105,47 @@ pub fn startup_free() -> u64 {
         .map(|d| d.available_space())
         .unwrap_or(0)
 }
+
+/// Fill percentage (0-100) from a total/available byte pair. Pure so it can be
+/// unit-tested without touching the real filesystem. `None` when total is 0.
+pub fn fill_percent(total: u64, avail: u64) -> Option<u8> {
+    if total == 0 {
+        return None;
+    }
+    let used = total.saturating_sub(avail);
+    Some(((used as f64 / total as f64) * 100.0).round().min(100.0) as u8)
+}
+
+/// Fill percentage of the disk that actually contains the user's home directory
+/// — i.e. the disk the quick (profile-only) scan covers. This is what lets the
+/// "nothing found" message tell the difference between a genuinely-healthy disk
+/// and a nearly-full one whose big files live outside the user folder (common on
+/// Windows: Program Files, games, pagefile, WSL/Docker disks). `None` if it can't
+/// be determined. Picks the mounted disk whose mount point is the longest prefix
+/// of the home path (so `C:\` is chosen for `C:\Users\me`, "/" for `/Users/me`).
+pub fn home_disk_fill_percent() -> Option<u8> {
+    let home = crate::util::home_dir()?;
+    let disks = Disks::new_with_refreshed_list();
+    let d = disks
+        .iter()
+        .filter(|d| home.starts_with(d.mount_point()))
+        .max_by_key(|d| d.mount_point().as_os_str().len())?;
+    fill_percent(d.total_space(), d.available_space())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fill_percent;
+
+    #[test]
+    fn fill_percent_basic() {
+        assert_eq!(fill_percent(0, 0), None); // no disk → unknown, not 0%
+        assert_eq!(fill_percent(100, 100), Some(0)); // empty
+        assert_eq!(fill_percent(100, 0), Some(100)); // full
+        assert_eq!(fill_percent(100, 50), Some(50));
+        // 236.9 GB total, 13.2 GB free ≈ 94% (the reported Windows case)
+        assert_eq!(fill_percent(236_900, 13_200), Some(94));
+        // avail somehow exceeding total must never exceed 100 or underflow
+        assert_eq!(fill_percent(100, 200), Some(0));
+    }
+}
