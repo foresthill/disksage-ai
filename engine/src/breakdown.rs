@@ -117,7 +117,7 @@ fn collect_node_modules(dir: &Path, out: &mut Vec<PathBuf>) {
 /// Size each discovered path concurrently — the `du`-style walk per item is the
 /// slow part (a big ~/Development took ~10s serially), so fan it out across a
 /// bounded set of threads. Mirrors the parallel `du` used by the `top` view.
-fn sizes_parallel(paths: Vec<PathBuf>) -> Vec<Item> {
+pub(crate) fn sizes_parallel(paths: Vec<PathBuf>) -> Vec<Item> {
     if paths.len() < 2 {
         return paths
             .into_iter()

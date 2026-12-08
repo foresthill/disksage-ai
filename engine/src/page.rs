@@ -53,9 +53,10 @@ fn sidebar(active: &str) -> String {
         "<nav style='position:fixed;left:0;top:0;bottom:0;width:200px;background:#1f2328;\
          color:#fff;padding:18px 14px;box-sizing:border-box;z-index:20;overflow:auto;\
          display:flex;flex-direction:column'>\
-         <div style='font-weight:700;font-size:17px;margin:2px 0 18px'>🩺 DiskSage</div>{}{}{}{}{}{}{}</nav>",
+         <div style='font-weight:700;font-size:17px;margin:2px 0 18px'>🩺 DiskSage</div>{}{}{}{}{}{}{}{}</nav>",
         item("/", "🔍", t("Scan", "スキャン"), "scan"),
         item("/pick", "📂", t("Folders", "フォルダ精査"), "pick"),
+        item("/explore", "🧭", t("Drill-down", "掘り下げ"), "explore"),
         item("/trend", "📈", t("Trend", "推移"), "trend"),
         item("/reports", "📁", t("Reports", "レポート"), "reports"),
         item("/safety", "🛡", t("Safety", "安全"), "safety"),

@@ -54,6 +54,13 @@ pub(crate) struct ScanState {
     pub(crate) triage_ai: Option<(crate::triage::Target, Result<crate::ai::Analysis, String>)>,
     /// The target whose AI triage is running in the background (None = idle).
     pub(crate) triage_ai_running: Option<crate::triage::Target>,
+    /// Cached folder drill-down (size navigator): the sized immediate children of a
+    /// home-gated directory. Computed off the request path (sizing is a per-child
+    /// `du`) so `/explore` returns instantly with a loading banner. Keyed by the
+    /// canonical directory the sizes were computed for.
+    pub(crate) explore: Option<(std::path::PathBuf, Vec<crate::explore::Child>)>,
+    /// The directory currently being sized in the background (None = idle).
+    pub(crate) explore_running: Option<std::path::PathBuf>,
 }
 
 pub(crate) type State = Arc<Mutex<ScanState>>;
@@ -81,6 +88,7 @@ pub(crate) fn trigger_scan(state: State) {
         s.breakdown = None; // drill-down items may have changed (e.g. after a delete)
         s.triage = None; // folder-triage items may have changed too
         s.triage_ai = None; // AI verdicts were for the previous triage items
+        s.explore = None; // drill-down sizes may be stale after a scan/delete
         s.scanning = false;
     });
 }

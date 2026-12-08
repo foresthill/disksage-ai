@@ -10,7 +10,6 @@ use tiny_http::{Header, Method, Request, Response};
 
 use crate::actions;
 use crate::ai;
-use crate::breakdown;
 use crate::lang::t;
 use crate::reports;
 use crate::settings;
@@ -55,7 +54,7 @@ pub(crate) fn empty(req: Request, code: u16) {
 }
 
 /// Plain-text 404.
-fn not_found(req: Request, msg: &str) {
+pub(crate) fn not_found(req: Request, msg: &str) {
     let _ = req.respond(Response::from_string(msg).with_status_code(404));
 }
 
@@ -85,10 +84,11 @@ pub(crate) fn handle(req: Request, state: &State) {
         ("/keep", true) => actions::keep(req),
         // GET (or any-method) read routes.
         ("/report", _) => report_page(req, &url),
-        ("/breakdown", _) => breakdown_page(req, &url, state),
-        ("/triage", _) => triage_page(req, &url, state),
+        ("/breakdown", _) => crate::drilldown_routes::breakdown_page(req, &url, state),
+        ("/triage", _) => crate::drilldown_routes::triage_page(req, &url, state),
         ("/triage-ai-preview", _) => triage_ai_preview(req, &url, state),
         ("/pick", _) => pick_page(req, &url),
+        ("/explore", _) => crate::drilldown_routes::explore_page(req, &url, state),
         ("/note", _) => note_page(req, &url),
         ("/keep", _) => keep_page(req, &url),
         ("/ollama-models", _) => ollama_models(req, &url),
@@ -210,104 +210,6 @@ fn report_page(req: Request, url: &str) {
         }
         None => not_found(req, "report not found"),
     }
-}
-
-/// Aggregate drill-down (node_modules / Library caches): sizing each sub-item is a
-/// slow `du` walk, so it runs on a background thread. The GET returns instantly —
-/// the ready picker if the items for this kind are cached, otherwise a loading page
-/// that auto-refreshes until the background compute lands. (The POST side lives in
-/// `actions::breakdown`.) This, plus per-request threads in `serve`, is what keeps
-/// the page snappy and "back" working while the walk runs.
-fn breakdown_page(req: Request, url: &str, state: &State) {
-    let kind = match reports::query_param(url, "kind").and_then(breakdown::Kind::parse) {
-        Some(k) => k,
-        None => return not_found(req, "not found"),
-    };
-    // Cached for this kind? Otherwise ensure a background compute is running.
-    let cached: Option<Vec<breakdown::Item>> = {
-        let mut s = state.lock().unwrap();
-        match &s.breakdown {
-            Some((k, items)) if *k == kind => Some(items.clone()),
-            _ => {
-                if s.breakdown_running != Some(kind) {
-                    s.breakdown_running = Some(kind);
-                    let st = state.clone();
-                    std::thread::spawn(move || {
-                        let items = breakdown::items(kind);
-                        let mut s = st.lock().unwrap();
-                        s.breakdown = Some((kind, items));
-                        s.breakdown_running = None;
-                    });
-                }
-                None
-            }
-        }
-    };
-    let (body, refresh) = match cached {
-        Some(items) => (breakdown::ready_page(kind, &items), false),
-        None => (breakdown::loading_page(kind), true),
-    };
-    html(
-        req,
-        crate::page::shell("scan", t("Scan", "スキャン"), &body, refresh),
-    );
-}
-
-/// Deterministic folder triage (e.g. ~/Downloads): same background-compute shape as
-/// the drill-down — sizing each child is a slow `du`, so the GET returns instantly
-/// (the ready picker if cached, else a loading page that auto-refreshes until the
-/// background compute lands). The POST side lives in `actions::triage`.
-fn triage_page(req: Request, url: &str, state: &State) {
-    let target = match reports::query_param(url, "target")
-        .map(percent_decode)
-        .as_deref()
-        .and_then(triage::Target::parse)
-    {
-        Some(x) => x,
-        None => return not_found(req, "not found"),
-    };
-    let cached: Option<Vec<triage::Item>> = {
-        let mut s = state.lock().unwrap();
-        match &s.triage {
-            Some((x, items)) if *x == target => Some(items.clone()),
-            _ => {
-                if s.triage_running.as_ref() != Some(&target) {
-                    s.triage_running = Some(target.clone());
-                    let st = state.clone();
-                    let tg = target.clone();
-                    std::thread::spawn(move || {
-                        let items = triage::items(&tg);
-                        let mut s = st.lock().unwrap();
-                        s.triage = Some((tg, items));
-                        s.triage_running = None;
-                    });
-                }
-                None
-            }
-        }
-    };
-    let (body, refresh) = match cached {
-        Some(items) => {
-            // Build the ready page under the lock so it can borrow the opt-in AI
-            // verdicts for this target (Analysis isn't Clone). Refresh while the AI
-            // call is in flight so the verdicts appear when they land.
-            let s = state.lock().unwrap();
-            let ai_running = s.triage_ai_running.as_ref() == Some(&target);
-            let ai = match &s.triage_ai {
-                Some((tg, r)) if *tg == target => Some(r),
-                _ => None,
-            };
-            (
-                crate::triage_page::ready_page(&target, &items, ai, ai_running),
-                ai_running,
-            )
-        }
-        None => (crate::triage_page::loading_page(&target), true),
-    };
-    html(
-        req,
-        crate::page::shell("pick", t("Scan", "スキャン"), &body, refresh),
-    );
 }
 
 /// Transparency for the AI triage: show exactly the masked metadata the AI would
