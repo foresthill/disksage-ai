@@ -43,6 +43,11 @@ fn roots() -> Vec<PathBuf> {
             v.push(p);
         }
     }
+    // De-dup: hidden caches (.ollama, .npm, …) are direct children of $HOME, so
+    // read_dir above already enumerated them. Without this they'd be measured —
+    // and shown — twice (the duplicate "~/.ollama" rows seen on Windows).
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|p| seen.insert(p.clone()));
     v
 }
 

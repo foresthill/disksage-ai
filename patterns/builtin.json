@@ -149,7 +149,7 @@
   },
   {
     "id": "claude_vm",
-    "path": "~/Library/Application Support/Claude/vm_bundles",
+    "paths": ["~/Library/Application Support/Claude/vm_bundles", "~/AppData/Roaming/Claude/vm_bundles"],
     "threshold_gib": 5,
     "severity": "info",
     "label_en": "Claude Code / Desktop workspace VM",

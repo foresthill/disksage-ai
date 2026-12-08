@@ -399,5 +399,14 @@ mod tests {
                 "{id} is missing a Windows ~/AppData/Local candidate path"
             );
         }
+        // Claude's workspace VM lives under AppData/Roaming on Windows (not Local),
+        // so the quick scan would never see it with only the macOS path.
+        let vm = list.iter().find(|p| p.id == "claude_vm").unwrap();
+        assert!(
+            vm.paths
+                .iter()
+                .any(|path| path.contains("AppData/Roaming/Claude")),
+            "claude_vm is missing its Windows ~/AppData/Roaming/Claude candidate path"
+        );
     }
 }
