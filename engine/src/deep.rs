@@ -4,8 +4,10 @@
 //! Quick scan (the default) shows the known-hot-spot findings fast; Full scan
 //! adds these two deeper, slower views for when you want to dig.
 
+use std::path::PathBuf;
+
 use crate::lang::{is_ja, t};
-use crate::util::{esc, human};
+use crate::util::{esc, home_dir, human, percent_encode};
 use crate::{flow, top};
 
 pub struct DeepScan {
@@ -46,10 +48,22 @@ fn button(rerun: bool) -> String {
     )
 }
 
+/// Turn a tildified display path (`~/AppData`) back into an absolute path so it can
+/// be handed to `/explore`. The explore route re-validates (canonicalise + under
+/// home), so this reconstruction only needs to be good enough to resolve.
+fn real_path(tilded: &str) -> Option<PathBuf> {
+    let home = home_dir()?;
+    match tilded.strip_prefix("~/") {
+        Some(rest) => Some(home.join(rest)),
+        None if tilded == "~" => Some(home),
+        None => Some(PathBuf::from(tilded)),
+    }
+}
+
 fn folders_html(rows: &[(String, u64)]) -> String {
     let title = t(
-        "<h3 style='font-size:14px;margin:16px 0 6px'>📁 Biggest folders</h3>",
-        "<h3 style='font-size:14px;margin:16px 0 6px'>📁 大きいフォルダ</h3>",
+        "<h3 style='font-size:14px;margin:16px 0 6px'>📁 Biggest folders (click to drill in)</h3>",
+        "<h3 style='font-size:14px;margin:16px 0 6px'>📁 大きいフォルダ（クリックで掘り下げ）</h3>",
     );
     if rows.is_empty() {
         return format!("{title}<p style='color:#57606a;font-size:13px'>—</p>");
@@ -57,11 +71,19 @@ fn folders_html(rows: &[(String, u64)]) -> String {
     let mut out = String::from(title);
     out.push_str("<div style='font-size:13px'>");
     for (path, size) in rows {
+        let label = match real_path(path) {
+            Some(rp) => format!(
+                "<a href='/explore?dir={}' class='dsbusy' style='color:#0969da;\
+                 text-decoration:none;overflow-wrap:anywhere'>{}</a>",
+                percent_encode(&rp.to_string_lossy()),
+                esc(path),
+            ),
+            None => format!("<span style='color:#1f2328'>{}</span>", esc(path)),
+        };
         out.push_str(&format!(
             "<div style='display:flex;justify-content:space-between;gap:12px;padding:4px 0;\
-             border-bottom:1px solid #eaeef2'><span style='color:#1f2328'>{}</span>\
+             border-bottom:1px solid #eaeef2'>{label}\
              <span style='color:#57606a;white-space:nowrap'>{}</span></div>",
-            esc(path),
             human(*size),
         ));
     }

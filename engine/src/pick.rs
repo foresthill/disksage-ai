@@ -17,14 +17,15 @@ use crate::util::{esc, home_dir, percent_encode};
 use crate::walk::tildify;
 
 /// The canonical home directory (symlinks resolved) used as the browse root.
-fn home_root() -> Option<PathBuf> {
+/// Shared with the size drill-down (`explore`) so the home gate has one impl.
+pub(crate) fn home_root() -> Option<PathBuf> {
     std::fs::canonicalize(home_dir()?).ok()
 }
 
 /// Resolve the directory to browse from the raw (decoded) `dir` value: it must
 /// canonicalise to a directory under home, else we fall back to home itself. Never
-/// trusts the client path.
-fn resolve(dir: Option<&str>, home: &Path) -> PathBuf {
+/// trusts the client path. Shared with `explore` (one gate for both browsers).
+pub(crate) fn resolve(dir: Option<&str>, home: &Path) -> PathBuf {
     let want = match dir {
         Some(d) if !d.is_empty() => PathBuf::from(d),
         _ => return home.to_path_buf(),
@@ -55,10 +56,12 @@ fn subdirs(dir: &Path) -> Vec<(String, PathBuf)> {
 }
 
 /// Breadcrumb from home down to the current directory, each ancestor a link.
-fn breadcrumb(home: &Path, cur: &Path) -> String {
+/// `base` is the route the links point at (`/pick` for the name browser,
+/// `/explore` for the size drill-down) so both can share this one builder.
+pub(crate) fn breadcrumb(home: &Path, cur: &Path, base: &str) -> String {
     let home_label = t("🏠 Home", "🏠 ホーム");
     let mut parts = vec![format!(
-        "<a href='/pick' style='text-decoration:none'>{home_label}</a>"
+        "<a href='{base}' style='text-decoration:none'>{home_label}</a>"
     )];
     if let Ok(rest) = cur.strip_prefix(home) {
         let mut acc = home.to_path_buf();
@@ -70,7 +73,7 @@ fn breadcrumb(home: &Path, cur: &Path) -> String {
                 parts.push(format!("<span style='color:#1f2328'>{}</span>", esc(&name)));
             } else {
                 parts.push(format!(
-                    "<a href='/pick?dir={}' style='text-decoration:none'>{}</a>",
+                    "<a href='{base}?dir={}' style='text-decoration:none'>{}</a>",
                     percent_encode(&acc.to_string_lossy()),
                     esc(&name),
                 ));
@@ -156,7 +159,7 @@ pub fn page_html(dir: Option<&str>) -> String {
         "{heading}\
          <div style='color:#57606a;font-size:13px;margin-bottom:10px'>{intro}</div>\
          {breadcrumb}{triage_here}{list}",
-        breadcrumb = breadcrumb(&home, &cur),
+        breadcrumb = breadcrumb(&home, &cur, "/pick"),
     )
 }
 
@@ -194,10 +197,14 @@ mod tests {
     fn breadcrumb_links_ancestors_under_home() {
         let home = home_root().expect("home");
         let cur = home.join("Development").join("sub");
-        let bc = breadcrumb(&home, &cur);
+        let bc = breadcrumb(&home, &cur, "/pick");
         // Home is always a link; the current leaf is plain text (not a link).
         assert!(bc.contains("href='/pick'"));
         assert!(bc.contains("Development"));
+        // The base route is honoured (so /explore can reuse this builder).
+        let bc2 = breadcrumb(&home, &cur, "/explore");
+        assert!(bc2.contains("href='/explore'"));
+        assert!(bc2.contains("/explore?dir="));
         // The leaf "sub" appears but not as its own /pick link target end-state.
         assert!(bc.contains("sub"));
     }
