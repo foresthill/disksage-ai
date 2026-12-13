@@ -255,6 +255,7 @@ Known patterns bundled in the initial release:
 | node_modules (aggregate) | Total size across all projects in `~/Development` | 🔵 Low |
 | macOS VM swap | Swap files (reboot to reclaim) | 🟡 Medium |
 | Electron caches | Browser/Electron app caches (safe to delete) | 🟢 Safe |
+| Large app data | A single `~/Library/Application Support/<app>` folder that grew huge (>5GB) — likely your recordings/exports/models; open it to check, back up media, don't just delete | ℹ️ Info |
 | Xcode DerivedData | Xcode build artifacts (safe to delete) | 🟢 Safe |
 | Xcode Simulator caches | CoreSimulator caches (regenerated on demand) | 🟢 Safe |
 | Xcode Simulator devices | Old/unused simulator devices (deleting wipes their state) | 🟡 Medium |
