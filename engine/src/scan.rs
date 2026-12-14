@@ -251,6 +251,7 @@ pub fn collect() -> Vec<Finding> {
     check_apfs_snapshots(&mut f); // tmutil (macOS)
     check_vm_swap(&mut f); // /private/var/vm (macOS)
     check_electron_cache(&mut f, &home); // per-app Cache/Code Cache/GPUCache
+    check_app_support_data(&mut f, &home); // whole per-app folders that grew huge
 
     f
 }
@@ -302,6 +303,77 @@ fn check_electron_cache(f: &mut Vec<Finding>, home: &Path) {
     }
 }
 
+/// Whole per-app folders under ~/Library/Application Support/<app> that have
+/// grown large (> 5 GiB). Some apps quietly pile up many GB of *user data* here
+/// — recordings, local models, exports (VoiceInk's transcripts were ~19 GB and
+/// slipped past every other pattern). We can't tell your data from the app's
+/// working files, so this is `info` / report-only: never in the delete
+/// whitelist, and the advice is "open it to see what's inside, back up media,
+/// don't just delete". Apps already covered by a dedicated pattern (Claude VM,
+/// iPhone-backup vendors) are skipped so nothing is double-reported. macOS path;
+/// absent elsewhere (read_dir fails → skipped).
+fn check_app_support_data(f: &mut Vec<Finding>, home: &Path) {
+    f.extend(app_support_findings(
+        &home.join("Library/Application Support"),
+        5 * GIB,
+    ));
+}
+
+/// The size/exclusion logic of [`check_app_support_data`], split out so it can be
+/// tested with a tiny threshold against a throwaway tree.
+fn app_support_findings(appsup: &Path, threshold: u64) -> Vec<Finding> {
+    // Already surfaced by claude_vm / check_iphone_backup — don't count twice.
+    const COVERED: &[&str] = &[
+        "Claude",
+        "MobileSync",
+        "iMobie",
+        "AnyTrans",
+        "3uTools",
+        "DearMob",
+        "iMazing",
+    ];
+    let mut out = Vec::new();
+    let rd = match std::fs::read_dir(appsup) {
+        Ok(r) => r,
+        Err(_) => return out,
+    };
+    for e in rd.flatten() {
+        let d = e.path();
+        if !d.is_dir() {
+            continue;
+        }
+        let app = d
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if COVERED.iter().any(|c| c.eq_ignore_ascii_case(&app)) {
+            continue;
+        }
+        let total = dir_size(&d);
+        if total <= threshold {
+            continue;
+        }
+        let desc = if is_ja() {
+            format!("{app} のアプリデータ: {}", human(total))
+        } else {
+            format!("{app} app data: {}", human(total))
+        };
+        out.push(Finding {
+            id: "app_support_data",
+            path: tildify(&d),
+            size: total,
+            severity: "info",
+            description: desc,
+            action: t(
+                "This app keeps a lot of data here. It may be files you created (recordings, exports, models) or the app's own working data — open the folder to see what's inside before touching anything, and move media to an external drive rather than deleting it.",
+                "このアプリはここに大量のデータを置いています。あなたが作ったファイル（録音・書き出し・モデル）かもしれませんし、アプリ自身の作業用データかもしれません。何かに手を付ける前に中身を開いて確認し、写真・動画などは削除せず外付けドライブへ退避してください。",
+            )
+            .into(),
+        });
+    }
+    out
+}
+
 pub fn run(json: bool) {
     let findings = collect();
     if json {
@@ -334,5 +406,52 @@ pub fn run(json: bool) {
         println!("  path: {}", f.path);
         println!("  size: {}", human(f.size));
         println!("  action: {}\n", f.action);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_support_data_fires_over_threshold_skips_covered_and_small() {
+        // Throwaway "Application Support" tree:
+        //   VoiceInk/blob.bin   100 KB  → should fire (big user-data app)
+        //   Claude/blob.bin     100 KB  → excluded (claude_vm covers it)
+        //   Tiny/ (empty)         0 B   → below threshold, no finding
+        let base = std::env::temp_dir().join(format!("disksage-appsup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for app in ["VoiceInk", "Claude"] {
+            let d = base.join(app);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("blob.bin"), vec![0u8; 100_000]).unwrap();
+        }
+        std::fs::create_dir_all(base.join("Tiny")).unwrap();
+
+        // 1 KB threshold: the 100 KB apps clear it, the empty one does not.
+        let found = app_support_findings(&base, 1024);
+
+        assert_eq!(found.len(), 1, "only the non-excluded, over-threshold app");
+        let f = &found[0];
+        assert_eq!(f.id, "app_support_data");
+        assert_eq!(f.severity, "info"); // report-only, never auto-deletable
+        assert!(f.path.contains("VoiceInk"));
+        assert!(
+            !found.iter().any(|f| f.path.contains("Claude")),
+            "Claude is covered by claude_vm and must be skipped here"
+        );
+        assert!(
+            !found.iter().any(|f| f.path.contains("Tiny")),
+            "an app under the threshold must not fire"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn app_support_data_handles_missing_dir() {
+        // No Application Support dir (e.g. Windows/Linux) → no findings, no panic.
+        let missing = std::env::temp_dir().join("disksage-appsup-nope-does-not-exist");
+        assert!(app_support_findings(&missing, 1).is_empty());
     }
 }

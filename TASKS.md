@@ -5,7 +5,7 @@
 >
 > 記号: ⬜ 未着手 / 🔶 進行中 / 🧪 実機確認待ち（コードは入ったが未検証）
 
-最終更新: 2026-12-09（v0.1.42 リリース時）
+最終更新: 2026-12-13（app_support_data パターン追加）
 
 ---
 
@@ -47,7 +47,7 @@ CLAUDE.md の各所に散っている「次（任意）」をここに集約。�
 - ✅ **再帰ドリルダウン（DaisyDisk 的・interactive ナビゲータ）** — **#199・v0.1.42 でリリース済**。`/explore`＝ホームゲートしたフォルダの直下をサイズ降順表示、サブフォルダ＝リンクで降下、パンくずでドリルアップ、各階層から AI 精査へ橋渡し。じっくりスキャンの「大きいフォルダ」行＋サイドバー「🧭 掘り下げ」が入口。読み取り専用・削除は出さない（回収は breakdown/triage）。背景計算＋ローディング。実機ライブスモーク済・**Tauri 窓越しの GUI 目視は未**（下記 実機確認待ち）。
   - ✅ **葉の分類ラベル**（2026-12-13・engine・`/explore`）— 各行に規約ベースのチップ：📦node_modules（再インストール可）/✅Cache・.cache（通常削除OK）/🔴メディア file（退避・戻せない）/🧰 `.app`（アプリ本体）/⚠️ claude vm_bundles（既知バグ#65577・触らない）。**推測しない**＝確実な規約（名前・拡張子）のときだけラベル、曖昧なら無印。読み取り専用のまま（削除導線なし）。`classify()`＋`chip_html()`・ユニット2件・実サーバ目視済。
   - ⬜ **残（任意の深掘り）**：大物への**自動降下提案**（最大ノードを辿る）／分類の `patterns severity＋recipe＋keep_guide` 連携（現状は名前・拡張子の規約ベース）。詳細 memory `drilldown-breakdown-vision`。
-- ⬜ **（軽量・すぐ）Application Support 大容量データ検出** — 上記の軽量版。`~/Library/Application Support/<app>` 配下の大容量（VoiceInk 等）を info で拾うパターン。アプリ本体/設定と録音データの区別が要るため丸ごと「退避候補」info 扱いが安全。
+- ✅ **（軽量・すぐ）Application Support 大容量データ検出**（2026-12-13・engine・`app_support_data`）— `~/Library/Application Support/<app>` 単体が > 5GiB の肥大を **info・退避のみ**で検出（`scan.rs` の `check_app_support_data`／テスト可能な `app_support_findings(appsup, threshold)`）。ユーザーデータ想定ゆえ DELETABLE 非対象・action は「中身を開いて確認／メディアは外付けへ退避／削除しない」。**Claude（claude_vm）・iPhone バックアップ系ベンダー（MobileSync/iMobie/AnyTrans/3uTools/DearMob/iMazing）は除外**＝二重計上防止。実機スモーク＝**VoiceInk 19.2GB が発火・Claude 17GB は除外・Dia/Google/Arc/zoom(<5GiB) は無発火**（低ノイズ）。ユニット2件（閾値超＋除外＋小規模／ディレクトリ不在）＝engine 計106件 pass・clippy/fmt クリーン。森岡さん実機で VoiceInk 19GB がどのパターンにも当たらずクイックで見えなかった穴を塞いだ。
 
 ### パターン / 検出
 - ⬜ Windows 固有パスの拡充（quick スキャン）: `%LOCALAPPDATA%\Temp`、ブラウザキャッシュ、
