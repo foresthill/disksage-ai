@@ -107,6 +107,7 @@
 | `node_modules_aggregate` | `~/Development/` 配下合計 > 10GB | low |
 | `vm_swap` | macOS スワップ > 5GB | medium |
 | `electron_cache` | Electron 系 Cache/Code Cache/GPUCache > 500MB | safe |
+| `app_support_data` | `~/Library/Application Support/<app>` 単体が肥大 > 5GB（ユーザーデータ想定＝退避のみ・削除厳禁・Claude/iPhoneバックアップ系は dedicated パターンで除外） | info |
 | `xcode_derived_data` | Xcode DerivedData > 5GB | safe |
 | `coresimulator_caches` | CoreSimulator/Caches > 1GB | safe |
 | `coresimulator_devices` | CoreSimulator/Devices > 5GB（削除でシミュレータ状態消失） | medium |
