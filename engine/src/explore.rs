@@ -80,6 +80,97 @@ pub fn children_sized(dir: &Path) -> Vec<Child> {
     out
 }
 
+/// A confident, convention-based label for a child — shown as a small chip so the
+/// drill-down says not just *how big* an item is but *what it likely is* and
+/// whether it is safe to remove. Signals are well-known conventions (a folder
+/// name, a file extension), never a guess: anything ambiguous returns `None` and
+/// stays unlabeled, which honestly reads as "we don't claim to know". Nothing
+/// here deletes — the chip is advice only.
+struct Chip {
+    emoji: &'static str,
+    label: String,
+    bg: &'static str,
+    fg: &'static str,
+}
+
+/// Classify a child from its name / path / kind. Checked most-specific first.
+fn classify(name: &str, path: &Path, is_dir: bool) -> Option<Chip> {
+    let mk = |emoji, en: &'static str, ja: &'static str, bg, fg| {
+        Some(Chip {
+            emoji,
+            label: t(en, ja).to_string(),
+            bg,
+            fg,
+        })
+    };
+    // Claude's workspace VM — a known bug (#65577) grows it unbounded; DiskSage
+    // never touches it, so flag it as "leave alone", not "safe to delete".
+    let is_vm_bundles = name == "vm_bundles"
+        || path
+            .to_string_lossy()
+            .contains("Application Support/Claude/vm_bundles");
+    if is_dir && is_vm_bundles {
+        return mk(
+            "⚠️",
+            "known issue — don't touch (#65577)",
+            "既知の不具合・触らない (#65577)",
+            "#fff1e5",
+            "#9a6700",
+        );
+    }
+    if is_dir && name == "node_modules" {
+        return mk(
+            "📦",
+            "reinstallable (npm/pnpm install)",
+            "再インストールで戻せる",
+            "#dafbe1",
+            "#1a7f37",
+        );
+    }
+    if is_dir && name.ends_with(".app") {
+        return mk("🧰", "the app itself", "アプリ本体", "#eaeef2", "#57606a");
+    }
+    if is_dir
+        && matches!(
+            name,
+            "Cache" | "Caches" | "Code Cache" | "GPUCache" | ".cache"
+        )
+    {
+        return mk(
+            "✅",
+            "cache — usually safe to clear",
+            "キャッシュ（通常は削除OK）",
+            "#dafbe1",
+            "#1a7f37",
+        );
+    }
+    if !is_dir && crate::flow::is_media(name) {
+        return mk(
+            "🔴",
+            "media — back up, can't be regenerated",
+            "メディア・退避（戻せない）",
+            "#ffebe9",
+            "#cf222e",
+        );
+    }
+    None
+}
+
+/// Render a [`Chip`] as a small inline pill (empty string when there is none).
+fn chip_html(chip: Option<Chip>) -> String {
+    match chip {
+        None => String::new(),
+        Some(c) => format!(
+            "<span style='display:inline-block;margin-left:8px;background:{};color:{};\
+             border-radius:10px;padding:1px 8px;font-size:11px;white-space:nowrap'>{} {}</span>",
+            c.bg,
+            c.fg,
+            c.emoji,
+            esc(&c.label),
+        ),
+    }
+}
+
 /// Heading + intro + breadcrumb + a "triage this folder with AI" link — shared by
 /// the loading and ready pages so both look the same while sizes compute.
 fn header(home: &Path, cur: &Path) -> String {
@@ -90,9 +181,11 @@ fn header(home: &Path, cur: &Path) -> String {
     let intro = t(
         "Click a sub-folder to go deeper, or the breadcrumb to go back up. This view only \
          measures sizes (read-only); to reclaim space, use the per-project / per-cache \
-         drill-down or the AI triage.",
+         drill-down or the AI triage. Labels (cache / media / …) are hints from the name and \
+         type — check an item before removing it.",
         "サブフォルダをクリックして深く、パンくずで上へ戻れます。この画面はサイズを測るだけ（読み取り専用）。\
-         実際に空けるときは、プロジェクト別/キャッシュ別のドリルダウンか AI 精査を使ってください。",
+         実際に空けるときは、プロジェクト別/キャッシュ別のドリルダウンか AI 精査を使ってください。\
+         ラベル（キャッシュ / メディア など）は名前と種類からの目安です — 消す前に中身を確認してください。",
     );
     let triage_here = format!(
         "<a href='/triage?target={}' class='dsbusy' style='display:inline-block;background:#1a7f37;\
@@ -134,30 +227,26 @@ pub fn ready_page(home: &Path, cur: &Path, children: &[Child]) -> String {
         ));
         return out;
     }
-    let archive = t("← back up to an external drive", "← 外付けへ退避");
     out.push_str("<div style='font-size:13px'>");
     for c in children {
+        // A convention-based label (cache / node_modules / media / app / known bug),
+        // or nothing when we can't say confidently. Advice only — never deletes.
+        let chip = chip_html(classify(&c.name, &c.path, c.is_dir));
         let (left, right) = if c.is_dir {
             let enc = percent_encode(&c.path.to_string_lossy());
             (
                 format!(
                     "<a href='/explore?dir={enc}' class='dsbusy' style='text-decoration:none;\
-                     overflow-wrap:anywhere'>📁 {}</a>",
+                     overflow-wrap:anywhere'>📁 {}</a>{chip}",
                     esc(&c.name)
                 ),
                 human(c.size),
             )
         } else {
-            let media = if crate::flow::is_media(&c.name) {
-                format!("<span style='color:#bf8700'> {archive}</span>")
-            } else {
-                String::new()
-            };
             (
                 format!(
-                    "<span style='overflow-wrap:anywhere'>📄 {}{}</span>",
+                    "<span style='overflow-wrap:anywhere'>📄 {}</span>{chip}",
                     esc(&c.name),
-                    media
                 ),
                 human(c.size),
             )
@@ -222,5 +311,82 @@ mod tests {
         assert!(html.contains("/explore?dir="));
         assert!(html.contains("📁 Roaming"));
         assert!(html.contains("📄 note.txt"));
+    }
+
+    #[test]
+    fn classify_tags_known_conventions_only() {
+        let cur = Path::new("/home/u/Library/Application Support");
+        // node_modules → reinstallable chip
+        assert_eq!(
+            classify("node_modules", &cur.join("node_modules"), true)
+                .unwrap()
+                .emoji,
+            "📦"
+        );
+        // a cache dir → safe-to-clear chip
+        assert_eq!(
+            classify("Caches", &cur.join("Caches"), true).unwrap().emoji,
+            "✅"
+        );
+        // an .app bundle → "the app itself"
+        assert_eq!(
+            classify("Foo.app", &cur.join("Foo.app"), true)
+                .unwrap()
+                .emoji,
+            "🧰"
+        );
+        // Claude VM folder → known-issue, don't-touch
+        assert_eq!(
+            classify("vm_bundles", &cur.join("Claude/vm_bundles"), true)
+                .unwrap()
+                .emoji,
+            "⚠️"
+        );
+        // a media *file* → back-up chip
+        assert_eq!(
+            classify("trip.mov", &cur.join("trip.mov"), false)
+                .unwrap()
+                .emoji,
+            "🔴"
+        );
+        // ambiguous things stay UNLABELED — no guessing
+        assert!(classify("Roaming", &cur.join("Roaming"), true).is_none());
+        assert!(classify("notes.txt", &cur.join("notes.txt"), false).is_none());
+        // a .mov *directory* (bundle-like) is not treated as a media file
+        assert!(classify("weird.mov", &cur.join("weird.mov"), true).is_none());
+    }
+
+    #[test]
+    fn ready_page_renders_chips_for_classified_children() {
+        let home = Path::new("/home/u");
+        let cur = Path::new("/home/u/Dev");
+        let kids = vec![
+            Child {
+                name: "node_modules".into(),
+                path: cur.join("node_modules"),
+                size: 9000,
+                is_dir: true,
+            },
+            Child {
+                name: "clip.mp4".into(),
+                path: cur.join("clip.mp4"),
+                size: 500,
+                is_dir: false,
+            },
+            Child {
+                name: "src".into(),
+                path: cur.join("src"),
+                size: 100,
+                is_dir: true,
+            },
+        ];
+        let html = ready_page(home, cur, &kids);
+        assert!(html.contains("📦"), "node_modules gets a reinstall chip");
+        assert!(html.contains("🔴"), "the media file gets a back-up chip");
+        // "src" is ambiguous → no chip emoji attached to it
+        assert!(
+            html.contains("📁 src</a><span style='color:#57606a"),
+            "src has no chip"
+        );
     }
 }
