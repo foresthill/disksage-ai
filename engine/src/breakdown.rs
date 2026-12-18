@@ -24,6 +24,25 @@ pub enum Kind {
     UserCache,
 }
 
+/// How the picked items are removed. `Trash` (default) is recoverable; `DeleteNow`
+/// is the charter's immediate-reclaim exception (§2) — permanent, but these kinds
+/// are all regenerable. Only an explicit `mode=direct` selects `DeleteNow`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    Trash,
+    DeleteNow,
+}
+
+/// Which removal mode a POST asked for (pure). Defaults to `Trash`; only an
+/// explicit `mode=direct` field opts into permanent immediate deletion.
+fn parse_mode(body: &str) -> Mode {
+    if body.split('&').any(|kv| kv == "mode=direct") {
+        Mode::DeleteNow
+    } else {
+        Mode::Trash
+    }
+}
+
 impl Kind {
     pub fn parse(s: &str) -> Option<Kind> {
         match s {
@@ -215,13 +234,21 @@ pub fn handle_post(body: &str) -> String {
         Some(k) => k,
         None => return "/".to_string(),
     };
+    let mode = parse_mode(body);
     for p in body.split('&').filter_map(|kv| {
         let (k, v) = kv.split_once('=')?;
         (k == "del").then(|| percent_decode(v))
     }) {
         let pb = PathBuf::from(&p);
+        // The structural scope check is the safety gate for BOTH modes: it can only
+        // ever pass a regenerable sub-item (a node_modules under ~/Development, or a
+        // direct child of a cache dir), so even direct removal can't hit an
+        // arbitrary path.
         if is_deletable(kind, &pb) {
-            let _ = trash::to_trash_logged(&pb);
+            let _ = match mode {
+                Mode::Trash => trash::to_trash_logged(&pb),
+                Mode::DeleteNow => trash::delete_now_logged(&pb),
+            };
         }
     }
     format!("/breakdown?kind={}", kind.as_str())
@@ -297,17 +324,25 @@ pub fn ready_page(kind: Kind, items: &[Item]) -> String {
         ));
         return out;
     }
-    let confirm = t(
+    let trash_confirm = t(
         "Move the selected items to the Trash? (recoverable)",
         "選択した項目をゴミ箱へ移動しますか？（復元可能）",
     );
-    let button = t("🗑 Move selected to Trash", "🗑 選択項目をゴミ箱へ");
+    let direct_confirm = t(
+        "Permanently delete the selected items? They will NOT go to the Trash and cannot be recovered — but these are regenerable (caches / node_modules) and come back on reinstall or on demand. This frees space immediately.",
+        "選択した項目を完全に削除しますか？ ゴミ箱には入らず復元できません — ただし再生成可能（キャッシュ / node_modules）で、再インストールや必要時に戻ります。空き容量はすぐに回復します。",
+    );
+    let trash_button = t("🗑 Move selected to Trash", "🗑 選択項目をゴミ箱へ");
+    let direct_button = t(
+        "⚡ Delete now (frees space immediately)",
+        "⚡ 今すぐ削除（空き容量を即回復）",
+    );
     let note = t(
-        "Checked items go to the Trash (recoverable) — never deleted outright.",
-        "チェックした項目はゴミ箱へ（復元可）— 完全削除はしません。",
+        "🗑 Trash = recoverable from the Trash. ⚡ Delete now = frees space immediately and is NOT recoverable from the Trash (but these items are regenerable / reinstallable). Use ⚡ only when the disk is too full for the Trash to help.",
+        "🗑 ゴミ箱＝ゴミ箱から復元できます。⚡ 今すぐ削除＝空き容量をすぐ回復しますが、ゴミ箱からは復元できません（ただし再生成・再インストール可能な項目です）。⚡ は、ゴミ箱では空きが戻らないほどディスクが逼迫しているときだけ使ってください。",
     );
     out.push_str(&format!(
-        "<form method='post' action='/breakdown' onsubmit='return confirm(\"{confirm}\")'>\
+        "<form method='post' action='/breakdown'>\
          <input type='hidden' name='kind' value='{}'>",
         kind.as_str()
     ));
@@ -323,9 +358,35 @@ pub fn ready_page(kind: Kind, items: &[Item]) -> String {
         ));
     }
     out.push_str(&format!(
-        "<button type='submit' style='margin-top:10px;background:#cf222e;color:#fff;border:0;\
-         border-radius:8px;padding:9px 18px;font-size:14px;cursor:pointer'>{button}</button>\
-         <div style='color:#57606a;font-size:12px;margin-top:6px'>{note}</div></form>"
+        "<div style='display:flex;flex-wrap:wrap;gap:10px;margin-top:10px'>\
+         <button type='submit' name='mode' value='trash' onclick=\"return confirm('{trash_confirm}')\" \
+          style='background:#cf222e;color:#fff;border:0;border-radius:8px;padding:9px 18px;font-size:14px;cursor:pointer'>{trash_button}</button>\
+         <button type='submit' name='mode' value='direct' onclick=\"return confirm('{direct_confirm}')\" \
+          style='background:#9a6700;color:#fff;border:0;border-radius:8px;padding:9px 18px;font-size:14px;cursor:pointer'>{direct_button}</button>\
+         </div>\
+         <div style='color:#57606a;font-size:12px;margin-top:8px;line-height:1.5'>{note}</div></form>"
     ));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_mode_defaults_to_trash_and_only_direct_opts_in() {
+        // No mode field, or the explicit trash button → the safe default.
+        assert_eq!(parse_mode("kind=node_modules&del=~%2Fx"), Mode::Trash);
+        assert_eq!(
+            parse_mode("kind=node_modules&mode=trash&del=~%2Fx"),
+            Mode::Trash
+        );
+        // Only an explicit mode=direct selects permanent immediate deletion.
+        assert_eq!(
+            parse_mode("kind=node_modules&mode=direct&del=~%2Fx"),
+            Mode::DeleteNow
+        );
+        // A lookalike value must NOT be read as direct.
+        assert_eq!(parse_mode("kind=node_modules&mode=directish"), Mode::Trash);
+    }
 }
