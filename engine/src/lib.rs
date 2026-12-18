@@ -36,6 +36,7 @@ pub mod ollama;
 pub mod page;
 pub mod patterns;
 pub mod pick;
+pub mod plan;
 pub mod provenance;
 pub mod report;
 pub mod reports;
