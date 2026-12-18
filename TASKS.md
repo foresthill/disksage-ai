@@ -57,6 +57,8 @@ CLAUDE.md の各所に散っている「次（任意）」をここに集約。�
   - **核心（2026-12-18 森岡さん明確化）**＝価値は助言でなく**「承認つきでエージェントが削除まで実行」**。機構＝①ボタンで削除／②承認を得たら削除。安全の鍵＝**削除ログ（アクション監査）**で「何を・いつ・サイズ・方法（ゴミ箱/直接）・再生成可否」を追記型で残す（最悪あとから追える＝ never auto-delete の不安を "承認つき実行＋全ログ" で埋める）。
   - ✅ **第一スライス＝削除ログ（アクション監査）**（2026-12-18・engine）— **`action_log.rs`**＝`$DISKSAGE_HOME/action-log.tsv` に追記型（日時／方法／結果／サイズ／パス／詳細。パスと詳細は percent-encode でタブ・改行安全／整形・パースは純関数でユニットテスト）。**単一チョークポイント `trash::to_trash_logged`**（削除前にサイズ計測→`to_trash`→`record`）に findings/breakdown/triage の3経路を集約＝漏れなし。`/actions` ページ＋サイドバー「🧾 削除ログ」（i18n JA/EN・新しい順・🗑ゴミ箱=復元可/⚠️直接=不可のバッジ・空状態・ローカル限定の注記）。ログ失敗は削除をブロックしない（best-effort）。engine 111件 pass（+3）・clippy/fmt クリーン。**実 e2e**＝throwaway HOME で `/breakdown` 実削除→node_modules が実際にゴミ箱へ→ログに `trash ok` 行追記→`/actions` 表示、を確認（JA/EN・空状態・新しい順も目視）。**手動削除にも効く独立スライス**＝エージェント実行（上記プランナー）の土台。**次**：②直接削除で即回収オプション（method="direct"・承認つき・「復元不可」明示）、③エージェントのバッチ計画UI。
 
+- ✅ **規約（charter）を正典化＋初回表示**（2026-12-18・engine＋docs）— `docs/PRINCIPLES.md`（5原則＋アカウンタビリティ＝削除ログ・never auto-delete は "自動で" の禁止＝承認つき削除は可、を明文化・contributor 向け節あり）。アプリ内のユーザー向け版は既存 `/safety`（🛡 安全）。**初回起動ウェルカム** `welcome.rs`＝Scan 画面に一度だけ核心5約束＋`/safety` 導線、「分かりました」で config `welcomed=1`（`should_show` は純関数テスト）。POST `/welcome-dismiss`。README の Contributing から PRINCIPLES.md へ導線。engine 113件 pass・実 e2e（初回表示→dismiss→再訪で非表示・JA/EN）。森岡さん要望「規約をどこかに／アプリで見られるか／初回に出す」への対応。
+
 ### パターン / 検出
 - ⬜ Windows 固有パスの拡充（quick スキャン）: `%LOCALAPPDATA%\Temp`、ブラウザキャッシュ、
   `%LOCALAPPDATA%\Microsoft\Windows\INetCache` 等。**公式パス確認後に** builtin.json へ追記。

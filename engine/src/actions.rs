@@ -246,6 +246,13 @@ pub(crate) fn check_update(req: Request, state: &State) {
     empty(req, 204);
 }
 
+/// First-run welcome dismissed: remember it (config `welcomed=1`) so the banner
+/// doesn't show again, then return to the Scan page.
+pub(crate) fn welcome_dismiss(req: Request) {
+    crate::welcome::mark_seen();
+    redirect(req, "/");
+}
+
 /// Open the AI audit-log folder in the file manager. Fixed, app-owned path
 /// (audit::logs_dir()); created if missing so the window isn't empty-404.
 pub(crate) fn open_logs(req: Request) {
