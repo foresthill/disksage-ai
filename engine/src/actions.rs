@@ -181,7 +181,7 @@ pub(crate) fn delete(mut req: Request, state: &State) {
     };
     for p in &requested {
         if allowed.contains(p) {
-            let _ = trash::to_trash(&trash::expand_tilde(p));
+            let _ = trash::to_trash_logged(&trash::expand_tilde(p));
         }
     }
     trigger_scan(state.clone()); // refresh findings after deletion

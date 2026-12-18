@@ -353,6 +353,12 @@ fn page(req: Request, url: &str, path: &str, state: &State) {
             &reports::reports_html(),
             false,
         ),
+        "/actions" => crate::page::shell(
+            "actions",
+            t("Deletion log", "削除ログ"),
+            &crate::action_log::log_html(),
+            false,
+        ),
         "/safety" => {
             let findings = {
                 let s = state.lock().unwrap();

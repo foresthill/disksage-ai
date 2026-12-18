@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::util::home_dir;
+use crate::walk;
 
 /// Patterns whose finding path is exactly the thing to move to Trash. Excludes,
 /// on purpose: electron_cache (path is the app bundle), docker_raw (risky while
@@ -32,6 +33,22 @@ pub fn expand_tilde(path: &str) -> PathBuf {
         }
     }
     PathBuf::from(path)
+}
+
+/// Move a path to the Trash and record it in the deletion log. This is the single
+/// choke point every UI delete path (findings, drill-down, folder triage) goes
+/// through, so nothing gets removed without an entry. The size is measured here,
+/// *before* the move, since afterwards the item is gone. A logging failure never
+/// affects the deletion (the record is best-effort).
+pub fn to_trash_logged(path: &Path) -> Result<(), String> {
+    let size = if path.is_dir() {
+        walk::dir_size(path)
+    } else {
+        walk::file_size(path)
+    };
+    let res = to_trash(path);
+    crate::action_log::record(path, size, "trash", &res);
+    res
 }
 
 /// Move a path to the Trash (never delete outright): macOS via Finder, Linux via

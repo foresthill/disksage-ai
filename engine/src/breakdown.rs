@@ -221,7 +221,7 @@ pub fn handle_post(body: &str) -> String {
     }) {
         let pb = PathBuf::from(&p);
         if is_deletable(kind, &pb) {
-            let _ = trash::to_trash(&pb);
+            let _ = trash::to_trash_logged(&pb);
         }
     }
     format!("/breakdown?kind={}", kind.as_str())
