@@ -170,6 +170,13 @@ fn scan_page(state: &State, deleted: bool) -> (String, bool) {
                  <aside class='ds-col-ai'>{ai_col}</aside></div>"
             ));
 
+            // Once the AI has judged the findings, show the cleanup plan: the safe
+            // group batch-approvable (checkboxes + confirm → /delete), the rest
+            // grouped for context. Full-width so the checklist has room.
+            if let Some(js) = ai_ref {
+                body.push_str(&crate::plan::plan_html(found, js));
+            }
+
             // Full scan + whole-drive scan stay full-width, below the workspace.
             body.push_str(&crate::deep::section_html(s.deep.as_ref(), s.deep_running));
             body.push_str(&crate::drivescan_ui::panel_html(
