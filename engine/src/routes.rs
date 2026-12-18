@@ -76,6 +76,7 @@ pub(crate) fn handle(req: Request, state: &State) {
         ("/open-update", true) => actions::open_update(req, state),
         ("/check-update", true) => actions::check_update(req, state),
         ("/open-logs", true) => actions::open_logs(req),
+        ("/welcome-dismiss", true) => actions::welcome_dismiss(req),
         ("/settings", true) => actions::settings_save(req, state),
         ("/breakdown", true) => actions::breakdown(req, state),
         ("/triage", true) => actions::triage(req, state),
@@ -104,6 +105,10 @@ pub(crate) fn handle(req: Request, state: &State) {
 /// the body and whether the page should auto-refresh (while a scan is running).
 fn scan_page(state: &State, deleted: bool) -> (String, bool) {
     let mut body = String::new();
+    // First-run: show the charter up front, once, until the user dismisses it.
+    if crate::welcome::should_show() {
+        body.push_str(&crate::welcome::banner_html());
+    }
     // Prepend the "new version" banner if the background check found one. Taken
     // in its own lock scope so we don't hold the lock across the page build.
     if let Some(u) = &state.lock().unwrap().update {

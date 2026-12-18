@@ -351,7 +351,11 @@ _Contextual judgment from Claude. Metadata only was sent; you decide._
 
 DiskSage grows through community patterns. If you've hit a storage hog that DiskSage didn't catch, please add a pattern!
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for the pattern format and PR flow.
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for the pattern format and PR flow, and
+[docs/PRINCIPLES.md](./docs/PRINCIPLES.md) for the charter every change must uphold
+(never auto-delete, Trash-only, privacy-first, BYOK, transparent/accountable). The
+app shows a user-facing version of the same rules on its **🛡 Safety** page and on
+first launch.
 
 Priority contributions:
 - 🪟 **Windows pattern library** (Docker Desktop WSL2 VHDX, Adobe caches, game stores)

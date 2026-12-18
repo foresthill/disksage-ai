@@ -58,3 +58,4 @@ pub mod triage_page;
 pub mod update;
 pub mod util;
 pub mod walk;
+pub mod welcome;
