@@ -110,6 +110,7 @@
 | `docker_raw` | Docker.raw > 10GB | medium |
 | `ollama_models` | Ollama モデル > 10GB | medium |
 | `node_modules_aggregate` | `~/Development/` 配下合計 > 10GB | low |
+| `cargo_target_aggregate` | Rust `target/`（cargo ビルド出力・`~/Development/` 配下・**親に Cargo.toml** のもののみ）合計 > 5GB（再生成可・ドリルダウンで個別→ゴミ箱/⚡直接削除） | low |
 | `vm_swap` | macOS スワップ > 5GB | medium |
 | `electron_cache` | Electron 系 Cache/Code Cache/GPUCache > 500MB | safe |
 | `app_support_data` | `~/Library/Application Support/<app>` 単体が肥大 > 5GB（ユーザーデータ想定＝退避のみ・削除厳禁・Claude/iPhoneバックアップ系は dedicated パターンで除外） | info |

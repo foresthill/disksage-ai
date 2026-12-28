@@ -70,6 +70,35 @@ pub fn node_modules_total(root: &Path) -> u64 {
     total
 }
 
+/// Total size of every cargo `target/` build directory under `root`. A `target`
+/// dir only counts when its parent holds a `Cargo.toml` (so an unrelated folder
+/// named "target" is ignored), and we never descend into a counted target,
+/// node_modules or .git (speed, and nothing reclaimable lives deeper there).
+pub fn cargo_target_total(root: &Path) -> u64 {
+    let mut total = 0u64;
+    let entries = match std::fs::read_dir(root) {
+        Ok(e) => e,
+        Err(_) => return 0,
+    };
+    let has_cargo = root.join("Cargo.toml").is_file();
+    for entry in entries.flatten() {
+        let ft = match entry.file_type() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        if ft.is_symlink() || !ft.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        if name == "target" && has_cargo {
+            total += dir_size(&entry.path());
+        } else if name != "target" && name != "node_modules" && name != ".git" {
+            total += cargo_target_total(&entry.path());
+        }
+    }
+    total
+}
+
 /// On-disk size of a single file (0 if unreadable).
 pub fn file_size(path: &Path) -> u64 {
     std::fs::symlink_metadata(path)
@@ -111,4 +140,36 @@ pub fn tildify(path: &Path) -> String {
         }
     }
     path.display().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn cargo_target_total_sums_only_targets_beside_a_cargo_toml() {
+        let base = std::env::temp_dir().join(format!("ds_cttotal_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        // Genuine cargo project: Cargo.toml + target/ with a file → counted.
+        let proj = base.join("proj");
+        fs::create_dir_all(proj.join("target")).unwrap();
+        fs::write(proj.join("Cargo.toml"), "[package]").unwrap();
+        fs::write(proj.join("target/artifact"), vec![0u8; 100_000]).unwrap();
+        // Decoy "target" with no Cargo.toml beside it → NOT counted.
+        let decoy = base.join("decoy");
+        fs::create_dir_all(decoy.join("target")).unwrap();
+        fs::write(decoy.join("target/artifact"), vec![0u8; 100_000]).unwrap();
+
+        let total = cargo_target_total(&base);
+        // Only the genuine target's file is counted; it is > 0 and far below both
+        // files summed (the decoy is excluded).
+        assert!(total > 0, "genuine cargo target is counted");
+        assert!(
+            total < 150_000,
+            "decoy target is not counted (only one file)"
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }
