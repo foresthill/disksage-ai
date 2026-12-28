@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 
 use crate::lang::{is_ja, t};
 use crate::util::{home_dir, human, json_escape};
-use crate::walk::{dir_size, file_size, has_file_named, node_modules_total, tildify};
+use crate::walk::{
+    cargo_target_total, dir_size, file_size, has_file_named, node_modules_total, tildify,
+};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -228,6 +230,22 @@ pub fn collect() -> Vec<Finding> {
             t(
                 "For finished projects: 'rm -rf node_modules' (reinstall anytime with your package manager).",
                 "終わったプロジェクトは 'rm -rf node_modules'（パッケージマネージャでいつでも再インストール可）。",
+            ),
+        );
+    }
+
+    // cargo target/ — the dev-persona blind spot: build output that regrows every
+    // few days. Aggregate walk like node_modules; each target/ is regenerable by
+    // `cargo build`, so the drill-down can Trash or directly reclaim individual ones.
+    let targets = home.join("Development");
+    if targets.is_dir() {
+        let size = cargo_target_total(&targets);
+        finding_if_over(
+            &mut f, targets, size, 5 * GIB, "cargo_target_aggregate", "low",
+            t("cargo target/ build output under ~/Development total", "~/Development 配下の cargo target/（ビルド出力）合計"),
+            t(
+                "For finished projects: 'cargo clean' or delete the target/ dir (rebuilt by 'cargo build' anytime).",
+                "終わったプロジェクトは 'cargo clean' か target/ を削除（'cargo build' でいつでも再生成）。",
             ),
         );
     }

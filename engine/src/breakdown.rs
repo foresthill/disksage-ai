@@ -22,6 +22,7 @@ pub enum Kind {
     NodeModules,
     LibraryCaches,
     UserCache,
+    CargoTarget,
 }
 
 /// How the picked items are removed. `Trash` (default) is recoverable; `DeleteNow`
@@ -49,6 +50,7 @@ impl Kind {
             "node_modules" => Some(Kind::NodeModules),
             "library_caches" => Some(Kind::LibraryCaches),
             "user_cache" => Some(Kind::UserCache),
+            "cargo_target" => Some(Kind::CargoTarget),
             _ => None,
         }
     }
@@ -57,6 +59,7 @@ impl Kind {
             Kind::NodeModules => "node_modules",
             Kind::LibraryCaches => "library_caches",
             Kind::UserCache => "user_cache",
+            Kind::CargoTarget => "cargo_target",
         }
     }
     /// The finding id this kind drills into (for the "expand" link in findings).
@@ -65,6 +68,7 @@ impl Kind {
             "node_modules_aggregate" => Some(Kind::NodeModules),
             "library_caches" => Some(Kind::LibraryCaches),
             "user_cache" => Some(Kind::UserCache),
+            "cargo_target_aggregate" => Some(Kind::CargoTarget),
             _ => None,
         }
     }
@@ -90,7 +94,7 @@ fn container_for(kind: Kind) -> Option<PathBuf> {
     match kind {
         Kind::LibraryCaches => caches_dir(),
         Kind::UserCache => user_cache_dir(),
-        Kind::NodeModules => None,
+        Kind::NodeModules | Kind::CargoTarget => None,
     }
 }
 
@@ -129,6 +133,34 @@ fn collect_node_modules(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(path); // don't recurse into it
         } else if name != ".git" {
             collect_node_modules(&path, out);
+        }
+    }
+}
+
+/// Find every cargo `target` dir under `dir` whose parent holds a `Cargo.toml`
+/// (so an unrelated "target" folder is ignored). Don't recurse into a found
+/// target, node_modules or .git. Discovery only — sizing comes later.
+fn collect_cargo_targets(dir: &Path, out: &mut Vec<PathBuf>) {
+    let rd = match std::fs::read_dir(dir) {
+        Ok(r) => r,
+        Err(_) => return,
+    };
+    let has_cargo = dir.join("Cargo.toml").is_file();
+    for e in rd.flatten() {
+        let path = e.path();
+        let ft = match e.file_type() {
+            Ok(f) => f,
+            Err(_) => continue,
+        };
+        if !ft.is_dir() || ft.is_symlink() {
+            continue;
+        }
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if name == "target" && has_cargo {
+            out.push(path); // regenerable build output — don't recurse
+        } else if name != "target" && name != "node_modules" && name != ".git" {
+            collect_cargo_targets(&path, out);
         }
     }
 }
@@ -187,6 +219,11 @@ pub fn items(kind: Kind) -> Vec<Item> {
                 collect_node_modules(&dev, &mut paths);
             }
         }
+        Kind::CargoTarget => {
+            if let Some(dev) = development_dir() {
+                collect_cargo_targets(&dev, &mut paths);
+            }
+        }
         Kind::LibraryCaches | Kind::UserCache => {
             if let Some(dir) = container_for(kind) {
                 list_subdirs(&dir, &mut paths);
@@ -212,6 +249,18 @@ pub fn is_deletable(kind: Kind, path: &Path) -> bool {
                 .unwrap_or(false)
                 && development_dir()
                     .map(|d| path.starts_with(d))
+                    .unwrap_or(false)
+        }
+        Kind::CargoTarget => {
+            // name is `target`, under ~/Development, and its parent holds a
+            // Cargo.toml — so only a genuine cargo build dir can pass.
+            path.file_name().map(|n| n == "target").unwrap_or(false)
+                && development_dir()
+                    .map(|d| path.starts_with(d))
+                    .unwrap_or(false)
+                && path
+                    .parent()
+                    .map(|p| p.join("Cargo.toml").is_file())
                     .unwrap_or(false)
         }
         Kind::LibraryCaches | Kind::UserCache => container_for(kind)
@@ -268,6 +317,10 @@ fn intro(kind: Kind) -> &'static str {
             "Each dev-tool's cache under ~/.cache (uv, huggingface, …). Re-downloaded on demand.",
             "~/.cache 配下の開発ツールのキャッシュ（uv, huggingface 等）。必要時に再取得されます。",
         ),
+        Kind::CargoTarget => t(
+            "Each Rust project's target/ build output. Safe to delete per-project — rebuilt by 'cargo build' anytime.",
+            "Rust プロジェクトごとの target/（ビルド出力）。個別に削除して安全（'cargo build' でいつでも再生成）。",
+        ),
     }
 }
 
@@ -285,6 +338,10 @@ fn heading(kind: Kind) -> &'static str {
         Kind::UserCache => t(
             "<h2 style='font-size:18px;margin:2px 0 4px'>🗂 ~/.cache — pick what to delete</h2>",
             "<h2 style='font-size:18px;margin:2px 0 4px'>🗂 ~/.cache — 削除するものを選ぶ</h2>",
+        ),
+        Kind::CargoTarget => t(
+            "<h2 style='font-size:18px;margin:2px 0 4px'>🦀 cargo target/ — pick what to delete</h2>",
+            "<h2 style='font-size:18px;margin:2px 0 4px'>🦀 cargo target/ — 削除するものを選ぶ</h2>",
         ),
     }
 }
@@ -329,8 +386,8 @@ pub fn ready_page(kind: Kind, items: &[Item]) -> String {
         "選択した項目をゴミ箱へ移動しますか？（復元可能）",
     );
     let direct_confirm = t(
-        "Permanently delete the selected items? They will NOT go to the Trash and cannot be recovered — but these are regenerable (caches / node_modules) and come back on reinstall or on demand. This frees space immediately.",
-        "選択した項目を完全に削除しますか？ ゴミ箱には入らず復元できません — ただし再生成可能（キャッシュ / node_modules）で、再インストールや必要時に戻ります。空き容量はすぐに回復します。",
+        "Permanently delete the selected items? They will NOT go to the Trash and cannot be recovered — but these are regenerable (caches / node_modules / build output) and come back on reinstall, rebuild, or on demand. This frees space immediately.",
+        "選択した項目を完全に削除しますか？ ゴミ箱には入らず復元できません — ただし再生成可能（キャッシュ / node_modules / ビルド出力）で、再インストールや再ビルド、必要時に戻ります。空き容量はすぐに回復します。",
     );
     let trash_button = t("🗑 Move selected to Trash", "🗑 選択項目をゴミ箱へ");
     let direct_button = t(
@@ -388,5 +445,29 @@ mod tests {
         );
         // A lookalike value must NOT be read as direct.
         assert_eq!(parse_mode("kind=node_modules&mode=directish"), Mode::Trash);
+    }
+
+    #[test]
+    fn collect_cargo_targets_matches_only_targets_beside_a_cargo_toml() {
+        use std::fs;
+        let base = std::env::temp_dir().join(format!("ds_cargo_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        // A genuine cargo project: Cargo.toml + target/ → must be found.
+        let proj = base.join("proj");
+        fs::create_dir_all(proj.join("target/debug")).unwrap();
+        fs::write(proj.join("Cargo.toml"), "[package]").unwrap();
+        fs::write(proj.join("target/debug/bin"), b"x").unwrap();
+        // A decoy "target" dir with no Cargo.toml beside it → must be ignored.
+        fs::create_dir_all(base.join("decoy/target")).unwrap();
+        // A target nested inside node_modules → pruned, never descended into.
+        fs::create_dir_all(base.join("nm/node_modules/target")).unwrap();
+
+        let mut out = Vec::new();
+        collect_cargo_targets(&base, &mut out);
+
+        assert_eq!(out.len(), 1, "only the genuine cargo target is collected");
+        assert_eq!(out[0], proj.join("target"));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
